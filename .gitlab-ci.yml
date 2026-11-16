@@ -1,0 +1,107 @@
+stages:
+  - lint
+  - test
+  - build
+
+workflow:
+  rules:
+    # Run for Merge Requests
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+
+    # Run for the default branch
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+    - if: '$CI_COMMIT_BRANCH == "dev"'
+
+    # Don't run for other events
+    - when: never
+
+variables:
+  PIP_CACHE_DIR: "$CI_PROJECT_DIR/.cache/pip"
+
+cache:
+  key: "$CI_COMMIT_REF_SLUG"
+  paths:
+    - .cache/pip/
+
+# -------------------------
+# Stage 1: Lint
+# -------------------------
+lint:
+  stage: lint
+  image: python:3.13-slim
+
+  before_script:
+    - python -m pip install --upgrade pip
+    - pip install ruff
+
+  script:
+    - ruff check services/ shared/
+
+# -------------------------
+# Stage 2: Test
+# -------------------------
+test:
+  stage: test
+  image: python:3.13-slim
+
+  before_script:
+    - python -m pip install --upgrade pip
+    - pip install pytest
+
+    # Install service dependencies
+    - |
+      for service_dir in services/*-service; do
+        if [ -f "$service_dir/requirements.txt" ]; then
+          pip install -r "$service_dir/requirements.txt"
+        fi
+      done
+
+  script:
+    - pytest -v services/ shared/
+
+# -------------------------
+# Stage 3: Build
+# -------------------------
+
+build:
+  stage: build
+  image:
+    name: moby/buildkit:rootless
+    entrypoint: [""]
+
+  variables:
+    BUILDKITD_FLAGS: "--oci-worker-no-process-sandbox"
+
+  
+  script:
+    - |
+      for service_dir in services/*-service; do
+        [ -d "$service_dir" ] || continue
+
+        service_name=$(basename "$service_dir")
+        dockerfile="$service_dir/Dockerfile"
+
+        if [ ! -f "$dockerfile" ]; then
+          echo "ERROR: Dockerfile missing for $service_name"
+          exit 1
+        fi
+
+        if [ ! -s "$dockerfile" ]; then
+          echo "SKIPPING: $service_name has an empty Dockerfile"
+          continue
+        fi
+
+        echo "Building $service_name with BuildKit"
+
+        buildctl-daemonless.sh build \
+          --frontend dockerfile.v0 \
+          --local context="$service_dir" \
+          --local dockerfile="$service_dir" \
+          --output type=oci,dest="$service_dir/$service_name.oci.tar"
+      done
+
+
+  artifacts:
+    paths:
+      - services/*-service/*.oci.tar
+    expire_in: 1 week
