@@ -10,6 +10,7 @@ workflow:
 
     # Run for the default branch
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+    - if: '$CI_COMMIT_BRANCH == "dev"'
 
     # Don't run for other events
     - when: never
