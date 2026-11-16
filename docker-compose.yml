@@ -1,5 +1,5 @@
-services:
 
+services:
   gateway:
     image: nginx:alpine
     container_name: issue-tracker-gateway
@@ -10,6 +10,29 @@ services:
       - ./infrastructure/nginx/conf.d:/etc/nginx/conf.d:ro
     networks:
       - issue-tracker-network
+
+  postgres:
+    image: postgres:17
+    container_name: issuetracker-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: issuetracker
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}
+      POSTGRES_DB: auth_db
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U issuetracker -d auth_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - issue-tracker-network
+
+volumes:
+  postgres_data:
 
 networks:
   issue-tracker-network:
