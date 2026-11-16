@@ -1,0 +1,87 @@
+stages:
+  - lint
+  - test
+  - build
+
+workflow:
+  rules:
+    # Run for Merge Requests
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+
+    # Run for the default branch
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+
+    # Don't run for other events
+    - when: never
+
+variables:
+  PIP_CACHE_DIR: "$CI_PROJECT_DIR/.cache/pip"
+
+cache:
+  key: "$CI_COMMIT_REF_SLUG"
+  paths:
+    - .cache/pip/
+
+# -------------------------
+# Stage 1: Lint
+# -------------------------
+lint:
+  stage: lint
+  image: python:3.13-slim
+
+  before_script:
+    - python -m pip install --upgrade pip
+    - pip install ruff
+
+  script:
+    - ruff check services/ shared/
+
+# -------------------------
+# Stage 2: Test
+# -------------------------
+test:
+  stage: test
+  image: python:3.13-slim
+
+  before_script:
+    - python -m pip install --upgrade pip
+    - pip install pytest
+
+    # Install service dependencies
+    - |
+      for service_dir in services/*-service; do
+        if [ -f "$service_dir/requirements.txt" ]; then
+          pip install -r "$service_dir/requirements.txt"
+        fi
+      done
+
+  script:
+    - pytest -v services/ shared/
+
+# -------------------------
+# Stage 3: Build
+# -------------------------
+build:
+  stage: build
+
+  image: docker:27-cli
+
+  services:
+    - name: docker:27-dind
+      alias: docker
+
+  variables:
+    DOCKER_HOST: tcp://docker:2375
+    DOCKER_TLS_CERTDIR: ""
+
+  script:
+    - |
+      for service_dir in services/*-service; do
+        service_name=$(basename "$service_dir")
+
+        echo "Building $service_name"
+
+        docker build \
+          -t "$CI_PROJECT_NAME/$service_name:$CI_COMMIT_SHORT_SHA" \
+          "$service_dir"
+      done
