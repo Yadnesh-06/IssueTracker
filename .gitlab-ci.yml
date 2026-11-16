@@ -61,27 +61,40 @@ test:
 # -------------------------
 # Stage 3: Build
 # -------------------------
+
 build:
   stage: build
-
-  image: docker:27-cli
-
-  services:
-    - name: docker:27-dind
-      alias: docker
+  image:
+    name: moby/buildkit:rootless
+    entrypoint: [""]
 
   variables:
-    DOCKER_HOST: tcp://docker:2375
-    DOCKER_TLS_CERTDIR: ""
+    BUILDKITD_FLAGS: "--oci-worker-no-process-sandbox"
 
   script:
     - |
       for service_dir in services/*-service; do
+        if [ ! -d "$service_dir" ]; then
+          continue
+        fi
+
         service_name=$(basename "$service_dir")
 
-        echo "Building $service_name"
+        if [ ! -f "$service_dir/Dockerfile" ]; then
+          echo "Dockerfile missing for $service_name"
+          exit 1
+        fi
 
-        docker build \
-          -t "$CI_PROJECT_NAME/$service_name:$CI_COMMIT_SHORT_SHA" \
-          "$service_dir"
+        echo "Building $service_name with BuildKit"
+
+        buildctl-daemonless.sh build \
+          --frontend dockerfile.v0 \
+          --local context="$service_dir" \
+          --local dockerfile="$service_dir" \
+          --output type=oci,dest="$service_dir/$service_name.oci.tar"
       done
+
+  artifacts:
+    paths:
+      - services/*-service/*.oci.tar
+    expire_in: 1 week
