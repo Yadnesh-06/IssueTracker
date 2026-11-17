@@ -19,9 +19,9 @@ def stop_worker(*_args):
 signal.signal(signal.SIGTERM, stop_worker)
 signal.signal(signal.SIGINT, stop_worker)
 
-logging.info("%s worker placeholder started", os.getenv("SERVICE_NAME", "unknown"))
+logging.getLogger(__name__).info("%s worker placeholder started", os.getenv("SERVICE_NAME", "unknown"))
 
 while running:
     time.sleep(5)
 
-logging.info("Worker stopped")
+logging.getLogger(__name__).info("Worker stopped")
