@@ -9,6 +9,7 @@ alembic
 
 argon2-cffi
 PyJWT[crypto]
+pika
 
 pytest
 httpx
