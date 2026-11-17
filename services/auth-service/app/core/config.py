@@ -11,7 +11,7 @@ class Settings(BaseSettings):
     DEBUG: bool = False
 
     DATABASE_URL: str = (
-    "postgresql+psycopg://issuetracker:IssueTracker_Local_DB_2026_Strong!@localhost:5433/auth_db"
+    "postgresql+psycopg://issuetracker:IssueTracker_Local_DB_2026_Strong!@127.0.0.1:5433/auth_db"
     )
 
     model_config = SettingsConfigDict(
