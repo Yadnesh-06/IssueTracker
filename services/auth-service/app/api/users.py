@@ -2,15 +2,30 @@
 from typing import Annotated
 
 from common.auth import CurrentUser, get_current_user
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import (
+    APIRouter,
+    Depends,
+    HTTPException,
+    Query,
+    Request,
+    status,
+)
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.schemas.user import UserProfileUpdateRequest, UserResponse
+from app.schemas.user import (
+    UserBatchRequest,
+    UserBatchResponse,
+    UserProfileUpdateRequest,
+    UserResponse,
+    UserSearchResponse,
+)
 from app.services.user_service import (
     UserNotActiveError,
     UserNotFoundError,
     get_user_profile,
+    get_users_by_ids,
+    search_users,
     update_user_profile,
 )
 
@@ -78,3 +93,37 @@ def update_my_profile(
                 "message": "Account is not active",
             },
         ) from exc
+
+
+@router.get("/search", response_model=UserSearchResponse)
+def search_users_endpoint(
+    current_user: Annotated[CurrentUser, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+    q: str = Query(
+        min_length=2,
+        max_length=64,
+        description="Username prefix to search for",
+    ),
+    limit: int = Query(
+        default=10,
+        ge=1,
+        le=20,
+        description="Maximum number of users to return",
+    ),
+) -> UserSearchResponse:
+    users = search_users(db, q, limit)
+    return UserSearchResponse(users=users)
+
+
+@router.post(
+    "/batch",
+    response_model=UserBatchResponse,
+    response_model_exclude_none=True,
+)
+def get_users_batch(
+    data: UserBatchRequest,
+    current_user: Annotated[CurrentUser, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+) -> UserBatchResponse:
+    users = get_users_by_ids(db, data)
+    return UserBatchResponse(users=users)
