@@ -78,7 +78,11 @@ test:
     - python -m pip check
 
   script:
-    - python -m pytest -v services/ shared/
+    - |
+      cd services/auth-service
+      python -m alembic upgrade head
+      cd ../..
+      python -m pytest -v services/ shared/
 
 
 # -------------------------
