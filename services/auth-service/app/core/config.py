@@ -21,6 +21,8 @@ class Settings(BaseSettings):
     REFRESH_COOKIE_PATH: str = "/api/auth"
     REFRESH_COOKIE_SAMESITE: Literal["lax"] = "lax"
 
+    FRONTEND_ORIGIN: str = "http://localhost:5173"
+
     JWT_PRIVATE_KEY_PATH: Path = (
         Path(__file__).resolve().parents[4] / "secrets" / "jwt" / "private.pem"
     )
