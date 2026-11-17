@@ -6,7 +6,7 @@ Author: Yadnesh Sirdeshmukh · 13 Nov 2026 · Companion to: HLD.md
 | Item | Decision |
 |---|---|
 | Services | Auth, Issue, Activity, Notification (FastAPI) |
-| Data | PostgreSQL 16, one logical database and user per service |
+| Data | PostgreSQL 17, one logical database and user per service |
 | Messaging | RabbitMQ topic exchange `tracker.events`, transactional outbox |
 | Frontend | React + TypeScript (Vite) single-page app |
 | Delivery | Docker Compose locally (Phases 0–6); AWS ECS Fargate (Phase 7) |
@@ -29,7 +29,7 @@ It covers all four backend services, the shared library, the gateway, the SPA, C
 |---|---|
 | Language / runtime | Python 3.11 |
 | Web framework | FastAPI, Pydantic v2, pydantic-settings, uvicorn |
-| Persistence | SQLAlchemy 2.0 (sync, psycopg 3), Alembic (one history per service), PostgreSQL 16 with `pg_trgm` |
+| Persistence | SQLAlchemy 2.0 (sync, psycopg 3), Alembic (one history per service), PostgreSQL 17 with `pg_trgm` |
 | Security | PyJWT (RS256), argon2-cffi |
 | Messaging | RabbitMQ (management plugin), aio-pika |
 | Internal HTTP client | httpx |
@@ -1024,7 +1024,7 @@ Each service ships a `.env.example`. Real `.env` files and `infra/keys/` are git
 | Container | Image / command | Port (host) | Depends on |
 |---|---|---|---|
 | `gateway` | `nginx:1.27-alpine` with `infra/nginx.conf` | 8080 | the four API containers |
-| `postgres` | `postgres:16`, runs `init-db.sql` (4 databases, 4 users) | 5432 | — |
+| `postgres` | `postgres:17`, runs `init-db.sql` (4 databases, 4 users) | 5432 | — |
 | `rabbitmq` | `rabbitmq:3.13-management`, loads `definitions.json` | 5672, 15672 | — |
 | `auth-api`, `issue-api`, `activity-api`, `notification-api` | service image, uvicorn | — | postgres (healthy) |
 | `auth-worker`, `issue-worker` | service image, `python -m app.worker` (relay) | — | postgres, rabbitmq |
@@ -1040,7 +1040,7 @@ Stages: `lint` → `test` → `build` → `e2e` → `push` → `deploy`.
 
 | Job | Rules | Script |
 |---|---|---|
-| `<svc>:lint-test` (×4) | MR or default branch, and `changes: services/<svc>/**, libs/common/**` | `ruff check`, `ruff format --check`, `mypy app`, `pytest`, with a `postgres:16` service |
+| `<svc>:lint-test` (×4) | MR or default branch, and `changes: services/<svc>/**, libs/common/**` | `ruff check`, `ruff format --check`, `mypy app`, `pytest`, with a `postgres:17` service |
 | `<svc>:build` (×4) | same | `docker build -f services/<svc>/Dockerfile .` |
 | `frontend` | `changes: frontend/**` | `npm ci`, `npm run lint`, `npm run build`; artifact `frontend/dist` |
 | `contracts` | `changes: contracts/**` | validate sample events against the schemas |
@@ -1058,7 +1058,7 @@ infra/terraform/
 └── modules/
     ├── network/     VPC, 2 public + 2 private subnets, 1 NAT gateway
     ├── ecr/         4 repositories
-    ├── rds/         single-AZ PostgreSQL 16, private, security group from ECS only
+    ├── rds/         single-AZ PostgreSQL 17, private, security group from ECS only
     ├── mq/          RabbitMQ broker (Amazon MQ or EC2, per the open decision)
     ├── ecs/         cluster, task definitions, 8 services (api + worker per service)
     ├── alb/         listener, target groups, rules (section 8.2)

@@ -1,0 +1,111 @@
+{
+  "vhosts": [
+    { "name": "/" }
+  ],
+  "exchanges": [
+    {
+      "name": "tracker.events",
+      "vhost": "/",
+      "type": "topic",
+      "durable": true,
+      "auto_delete": false,
+      "internal": false,
+      "arguments": {}
+    },
+    {
+      "name": "tracker.dlx",
+      "vhost": "/",
+      "type": "direct",
+      "durable": true,
+      "auto_delete": false,
+      "internal": false,
+      "arguments": {}
+    }
+  ],
+  "queues": [
+    {
+      "name": "activity.issue-events",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-dead-letter-exchange": "tracker.dlx",
+        "x-dead-letter-routing-key": "activity.issue-events"
+      }
+    },
+    {
+      "name": "notification.events",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-dead-letter-exchange": "tracker.dlx",
+        "x-dead-letter-routing-key": "notification.events"
+      }
+    },
+    {
+      "name": "activity.issue-events.dlq",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "notification.events.dlq",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    }
+  ],
+  "bindings": [
+    {
+      "source": "tracker.events",
+      "vhost": "/",
+      "destination": "activity.issue-events",
+      "destination_type": "queue",
+      "routing_key": "issue.*",
+      "arguments": {}
+    },
+    {
+      "source": "tracker.events",
+      "vhost": "/",
+      "destination": "notification.events",
+      "destination_type": "queue",
+      "routing_key": "user.*",
+      "arguments": {}
+    },
+    {
+      "source": "tracker.events",
+      "vhost": "/",
+      "destination": "notification.events",
+      "destination_type": "queue",
+      "routing_key": "issue.*",
+      "arguments": {}
+    },
+    {
+      "source": "tracker.events",
+      "vhost": "/",
+      "destination": "notification.events",
+      "destination_type": "queue",
+      "routing_key": "comment.added",
+      "arguments": {}
+    },
+    {
+      "source": "tracker.dlx",
+      "vhost": "/",
+      "destination": "activity.issue-events.dlq",
+      "destination_type": "queue",
+      "routing_key": "activity.issue-events",
+      "arguments": {}
+    },
+    {
+      "source": "tracker.dlx",
+      "vhost": "/",
+      "destination": "notification.events.dlq",
+      "destination_type": "queue",
+      "routing_key": "notification.events",
+      "arguments": {}
+    }
+  ]
+}
