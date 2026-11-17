@@ -1,0 +1,71 @@
+map $http_x_request_id $req_id {
+    default $http_x_request_id;
+    ""      $request_id;
+}
+
+upstream auth_api {
+    server auth-api:8000;
+}
+
+upstream issue_api {
+    server issue-api:8000;
+}
+
+upstream activity_api {
+    server activity-api:8000;
+}
+
+upstream notification_api {
+    server notification-api:8000;
+}
+
+server {
+    listen 80;
+    server_name _;
+
+    client_max_body_size 1m;
+    proxy_read_timeout 15s;
+
+    add_header X-Request-ID $req_id always;
+    add_header X-Content-Type-Options nosniff always;
+    add_header X-Frame-Options DENY always;
+    add_header Referrer-Policy no-referrer always;
+
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Request-ID $req_id;
+
+    location ^~ /internal/ {
+        return 404;
+    }
+
+    location ~ ^/api/issues/[^/]+/(activity|comments|worklogs|participants)(/|$) {
+        proxy_pass http://activity_api;
+    }
+
+    location ~ ^/api/(comments|worklogs)(/|$) {
+        proxy_pass http://activity_api;
+    }
+
+    location ~ ^/api/issues/[^/]+/watchers(/|$) {
+        proxy_pass http://notification_api;
+    }
+
+    location ~ ^/api/notifications(/|$) {
+        proxy_pass http://notification_api;
+    }
+
+    location ~ ^/api/(auth|users)(/|$) {
+        proxy_pass http://auth_api;
+    }
+
+    location ~ ^/api/(projects|issues|sprints)(/|$) {
+        proxy_pass http://issue_api;
+    }
+
+    location / {
+        return 404;
+    }
+}
