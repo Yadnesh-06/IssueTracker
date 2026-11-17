@@ -130,7 +130,7 @@ def test_search_supports_users_without_display_name(
 
 def test_search_returns_matching_active_users(client, db_session):
     user1 = create_user(db_session, username="yadnesh")
-    user2 = create_user(db_session, username="yadnesh_dev")
+    create_user(db_session, username="yadnesh_dev")
     create_user(db_session, username="vishwanth")
 
     authenticate_client(client, user1)
