@@ -4,9 +4,6 @@ from datetime import UTC, datetime, timedelta
 
 import jwt
 import pytest
-from common.auth import CurrentUser, get_current_user
-from sqlalchemy import func, select
-
 from app.core.config import get_settings
 from app.core.security import (
     create_refresh_token,
@@ -16,6 +13,8 @@ from app.core.security import (
 from app.main import app
 from app.models.outbox import OutboxEvent
 from app.models.user import User, UserStatus
+from common.auth import CurrentUser, get_current_user
+from sqlalchemy import func, select
 
 
 def create_user(db_session, status=UserStatus.ACTIVE):
