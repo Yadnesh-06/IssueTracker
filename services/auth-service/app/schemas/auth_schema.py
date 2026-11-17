@@ -19,3 +19,7 @@ class RefreshRequest(BaseModel):
 class RefreshResponse(BaseModel):
     access: str
     refresh: str
+
+class AccessTokenResponse(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
