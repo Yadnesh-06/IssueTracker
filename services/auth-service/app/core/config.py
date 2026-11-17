@@ -1,4 +1,6 @@
 from functools import lru_cache
+from pathlib import Path
+from typing import Literal
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -10,9 +12,19 @@ class Settings(BaseSettings):
     APP_ENV: str = "development"
     DEBUG: bool = False
 
-    DATABASE_URL: str = (
-    "postgresql+psycopg://issuetracker:IssueTracker_Local_DB_2026_Strong!@127.0.0.1:5433/auth_db"
+    JWT_ALGORITHM: Literal["RS256"] = "RS256"
+
+    JWT_ACCESS_TOKEN_EXPIRE_MINUTES: int = 15
+    JWT_REFRESH_TOKEN_EXPIRE_DAYS: int = 7
+
+    JWT_PRIVATE_KEY_PATH: Path = (
+        Path(__file__).resolve().parents[4]
+        / "secrets"
+        / "jwt"
+        / "private.pem"
     )
+
+    DATABASE_URL: str
 
     model_config = SettingsConfigDict(
         env_file=".env",
