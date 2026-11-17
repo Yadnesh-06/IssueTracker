@@ -40,6 +40,7 @@ lint:
 # -------------------------
 # Stage 2: Test
 # -------------------------
+
 test:
   stage: test
   image: python:3.13-slim
@@ -47,22 +48,23 @@ test:
   before_script:
     - python -m pip install --upgrade pip
 
-    # Install test framework
-    - python -m pip install pytest
-
-    # Install shared dependencies
+    # Install all application dependencies
     - python -m pip install -r shared/common/requirements.txt
-
-    # Install the shared common package
     - python -m pip install -e .
 
-    # Install each service's dependencies
+    # Install test dependencies, including Starlette TestClient
+    - python -m pip install pytest==9.2.0 httpx2
+
+    # Install service dependencies
     - |
       for service_dir in services/*-service; do
         if [ -f "$service_dir/requirements.txt" ]; then
           python -m pip install -r "$service_dir/requirements.txt"
         fi
       done
+
+    # Check dependencies before running tests
+    - python -m pip check
 
   script:
     - python -m pytest -v services/ shared/
