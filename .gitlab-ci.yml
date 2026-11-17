@@ -41,9 +41,20 @@ lint:
 # Stage 2: Test
 # -------------------------
 
+
 test:
   stage: test
   image: python:3.13-slim
+
+  services:
+    - name: postgres:17
+      alias: postgres
+
+  variables:
+    POSTGRES_DB: auth_db
+    POSTGRES_USER: issuetracker
+    POSTGRES_PASSWORD: ci_test_password
+    DATABASE_URL: "postgresql+psycopg://issuetracker:ci_test_password@postgres:5432/auth_db"
 
   before_script:
     - python -m pip install --upgrade pip
@@ -52,7 +63,7 @@ test:
     - python -m pip install -r shared/common/requirements.txt
     - python -m pip install -e .
 
-    # Install test dependencies, including Starlette TestClient
+    # Install test dependencies
     - python -m pip install pytest==9.2.0 httpx2
 
     # Install service dependencies
@@ -67,7 +78,12 @@ test:
     - python -m pip check
 
   script:
-    - python -m pytest -v services/ shared/
+    - |
+      cd services/auth-service
+      python -m alembic upgrade head
+      cd ../..
+      python -m pytest -v services/ shared/
+
 
 # -------------------------
 # Stage 3: Build
