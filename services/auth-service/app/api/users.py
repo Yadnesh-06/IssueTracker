@@ -10,9 +10,9 @@ from app.schemas.user import UserProfileUpdateRequest, UserResponse
 from app.services.user_service import (
     UserNotActiveError,
     UserNotFoundError,
+    delete_user_account,
     get_user_profile,
     update_user_profile,
-    delete_user_account,
 )
 
 router = APIRouter(prefix="/api/users", tags=["Users"])

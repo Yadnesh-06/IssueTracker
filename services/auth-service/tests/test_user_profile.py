@@ -4,6 +4,9 @@ from datetime import UTC, datetime, timedelta
 
 import jwt
 import pytest
+from common.auth import CurrentUser, get_current_user
+from sqlalchemy import func, select
+
 from app.core.config import get_settings
 from app.core.security import (
     create_refresh_token,
@@ -13,8 +16,6 @@ from app.core.security import (
 from app.main import app
 from app.models.outbox import OutboxEvent
 from app.models.user import User, UserStatus
-from common.auth import CurrentUser, get_current_user
-from sqlalchemy import func, select
 
 
 def create_user(db_session, status=UserStatus.ACTIVE):
@@ -449,12 +450,12 @@ def test_delete_account_rolls_back_when_outbox_insert_fails(
 
     def fail_outbox_insert(instance, _warn=True):
         if isinstance(instance, OutboxEvent):
-            raise RuntimeError("Simulated outbox insert failure")
+            raise TypeError("Simulated outbox insert failure")
         return original_add(instance, _warn=_warn)
 
     monkeypatch.setattr(db_session, "add", fail_outbox_insert)
 
-    with pytest.raises(RuntimeError, match="Simulated outbox insert failure"):
+    with pytest.raises(TypeError, match="Simulated outbox insert failure"):
         user_service.delete_user_account(db_session, user_id)
 
     db_session.expire_all()
