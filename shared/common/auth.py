@@ -74,7 +74,7 @@ def verify_access_token(token: str) -> CurrentUser:
 
 
 def get_current_user(
-    credentials: HTTPAuthorizationCredentials | None = Depends(
+    credentials: HTTPAuthorizationCredentials | None = Depends(  # noqa: B008
         bearer_scheme
     ),
 ) -> CurrentUser:

@@ -1,7 +1,7 @@
 
 import os
 import unittest
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -10,9 +10,8 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi import HTTPException
 from fastapi.security import HTTPAuthorizationCredentials
-from common.auth import get_current_user
 
-from common.auth import CurrentUser, verify_access_token
+from common.auth import CurrentUser, get_current_user, verify_access_token
 
 
 class TestJWTVerification(unittest.TestCase):
@@ -38,7 +37,7 @@ class TestJWTVerification(unittest.TestCase):
         cls.user_id = str(uuid4())
 
     def create_token(self, **overrides):
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
 
         payload = {
             "sub": self.user_id,
@@ -74,7 +73,7 @@ class TestJWTVerification(unittest.TestCase):
 
     def test_expired_token(self):
         token = self.create_token(
-            exp=datetime.now(timezone.utc)
+            exp=datetime.now(UTC)
             - timedelta(minutes=2)
         )
 
@@ -101,8 +100,8 @@ class TestJWTVerification(unittest.TestCase):
             {
                 "sub": self.user_id,
                 "username": "testuser",
-                "iat": datetime.now(timezone.utc),
-                "exp": datetime.now(timezone.utc)
+                "iat": datetime.now(UTC),
+                "exp": datetime.now(UTC)
                 + timedelta(minutes=15),
                 "type": "access",
             },
@@ -147,14 +146,14 @@ class TestJWTVerification(unittest.TestCase):
     def test_missing_public_key(self):
         token = self.create_token()
 
-        with patch.dict(os.environ, {}, clear=True):
-            with self.assertRaises(RuntimeError):
-                verify_access_token(token)
+        with(patch.dict(os.environ, {}, clear = True),
+             self.assertRaises(RuntimeError)):
+            verify_access_token(token)
 
     
     def test_token_within_expiration_leeway(self):
         token = self.create_token(
-            exp=datetime.now(timezone.utc)
+            exp=datetime.now(UTC)
             - timedelta(seconds=20)
         )
 
@@ -164,7 +163,7 @@ class TestJWTVerification(unittest.TestCase):
 
     def test_token_beyond_expiration_leeway(self):
         token = self.create_token(
-            exp=datetime.now(timezone.utc)
+            exp=datetime.now(UTC)
             - timedelta(seconds=40)
         )
 

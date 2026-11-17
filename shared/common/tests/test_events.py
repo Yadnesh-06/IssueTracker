@@ -1,7 +1,7 @@
 
 import json
 import unittest
-from datetime import timezone
+from datetime import UTC
 from uuid import UUID
 
 from pydantic import ValidationError
@@ -51,7 +51,7 @@ class TestEventEnvelope(unittest.TestCase):
         self.assertIsNotNone(event.occurred_at.tzinfo)
         self.assertEqual(
             event.occurred_at.utcoffset(),
-            timezone.utc.utcoffset(None),
+            UTC.utcoffset(None),
         )
 
     def test_invalid_event_type(self):

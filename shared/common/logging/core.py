@@ -3,8 +3,7 @@ import json
 import logging
 import sys
 from contextvars import ContextVar
-from datetime import datetime, timezone
-
+from datetime import UTC, datetime
 
 request_id_ctx: ContextVar[str | None] = ContextVar(
     "request_id",
@@ -21,7 +20,7 @@ class JSONFormatter(logging.Formatter):
         timestamp = (
             datetime.fromtimestamp(
                 record.created,
-                tz=timezone.utc,
+                tz=UTC,
             )
             .isoformat(timespec="milliseconds")
             .replace("+00:00", "Z")

@@ -5,7 +5,6 @@ from sqlalchemy import text
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import SQLAlchemyError
 
-
 logger = logging.getLogger(__name__)
 
 

@@ -1,14 +1,10 @@
 import os
 
-from fastapi import FastAPI
-
-from fastapi import HTTPException
-from common.database import create_db_engine, check_database_health
-
+from common.database import check_database_health, create_db_engine
+from common.exceptions import register_exception_handlers
 from common.logging import configure_logging
 from common.middleware import RequestIDMiddleware
-from common.exceptions import register_exception_handlers
-
+from fastapi import FastAPI, HTTPException
 
 logger = configure_logging("notification")
 

@@ -1,9 +1,9 @@
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID, uuid4
 
-from pydantic import BaseModel, Field, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class EventMeta(BaseModel):
@@ -36,7 +36,7 @@ def build_event(
         event_id=uuid4(),
         type=type,
         version=version,
-        occurred_at=datetime.now(timezone.utc),
+        occurred_at=datetime.now(UTC),
         payload=payload,
         meta=EventMeta(request_id=request_id),
     )
