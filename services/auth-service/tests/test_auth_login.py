@@ -67,8 +67,11 @@ def test_login_issues_valid_rs256_tokens(client):
     assert access["sub"] == user_id
     assert refresh["sub"] == user_id
 
-    assert access["token_type"] == "access"
-    assert refresh["token_type"] == "refresh"
+    assert access["type"] == "access"
+    assert refresh["type"] == "refresh"
+
+    assert access["username"] == username
+    assert refresh["username"] == username
 
     assert access["exp"] - access["iat"] == 15 * 60
     assert refresh["exp"] - refresh["iat"] == 7 * 24 * 60 * 60

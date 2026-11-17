@@ -33,23 +33,30 @@ def verify_password(password: str, password_hash: str) -> bool:
 @lru_cache
 def load_private_key() -> bytes:
     """Load the RSA private signing key."""
-
     settings = get_settings()
-
     return settings.JWT_PRIVATE_KEY_PATH.read_bytes()
 
 
-def create_token(user_id: UUID, token_type: str, expires_delta: timedelta) -> str:
-    """Create an RS256-signed JWT."""
+@lru_cache
+def load_public_key() -> bytes:
+    """Load the RSA public verification key."""
+    settings = get_settings()
+    public_key_path = settings.JWT_PRIVATE_KEY_PATH.parent / "public.pem"
+    return public_key_path.read_bytes()
 
+
+def create_token(
+    user_id: UUID, username: str, token_type: str, expires_delta: timedelta
+) -> str:
+    """Create an RS256-signed JWT with the agreed claims."""
     now = datetime.now(UTC)
-    expires_at = now + expires_delta
 
     payload = {
         "sub": str(user_id),
-        "token_type": token_type,
+        "username": username,
         "iat": now,
-        "exp": expires_at,
+        "exp": now + expires_delta,
+        "type": token_type,
     }
 
     settings = get_settings()
@@ -61,25 +68,62 @@ def create_token(user_id: UUID, token_type: str, expires_delta: timedelta) -> st
     )
 
 
-def create_access_token(user_id: UUID) -> str:
-    """Create an access token valid for 15 minutes"""
-
+def create_access_token(user_id: UUID, username: str) -> str:
+    """Create a short-lived access token."""
     settings = get_settings()
 
     return create_token(
         user_id=user_id,
+        username=username,
         token_type="access",
         expires_delta=timedelta(minutes=settings.JWT_ACCESS_TOKEN_EXPIRE_MINUTES),
     )
 
 
-def create_refresh_token(user_id: UUID) -> str:
-    """Create a refresh token valid for 7 days."""
-
+def create_refresh_token(user_id: UUID, username: str) -> str:
+    """Create a longer-lived refresh token."""
     settings = get_settings()
 
     return create_token(
         user_id=user_id,
+        username=username,
         token_type="refresh",
         expires_delta=timedelta(days=settings.JWT_REFRESH_TOKEN_EXPIRE_DAYS),
     )
+
+
+class InvalidRefreshTokenError(Exception):
+    """Raised when a refresh token is invalid or expired."""
+
+
+def verify_refresh_token(token: str) -> UUID:
+    """Verify refresh JWT signature, expiry, type and required claims."""
+    try:
+        payload = jwt.decode(
+            token,
+            load_public_key(),
+            algorithms=["RS256"],
+            leeway=30,
+            options={
+                "require": [
+                    "sub",
+                    "username",
+                    "iat",
+                    "exp",
+                    "type",
+                ]
+            },
+        )
+
+        if payload["type"] != "refresh":
+            raise InvalidRefreshTokenError()
+
+        username = payload["username"]
+
+        if not isinstance(username, str) or not username.strip():
+            raise InvalidRefreshTokenError()
+
+        return UUID(payload["sub"])
+
+    except (jwt.PyJWTError, ValueError, TypeError, KeyError) as exc:
+        raise InvalidRefreshTokenError() from exc
