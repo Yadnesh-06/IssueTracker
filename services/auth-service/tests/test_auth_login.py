@@ -45,9 +45,7 @@ def test_login_issues_valid_rs256_tokens(client):
     settings = get_settings()
 
     # Tests use the public key, not the private key.
-    public_key_path = (
-        settings.JWT_PRIVATE_KEY_PATH.parent / "public.pem"
-    )
+    public_key_path = settings.JWT_PRIVATE_KEY_PATH.parent / "public.pem"
 
     public_key = public_key_path.read_bytes()
 
@@ -63,17 +61,9 @@ def test_login_issues_valid_rs256_tokens(client):
         algorithms=["RS256"],
     )
 
-    assert (
-        jwt.get_unverified_header(
-            data["access_token"]
-        )["alg"] == "RS256"
-    )
+    assert jwt.get_unverified_header(data["access_token"])["alg"] == "RS256"
 
-    assert (
-        jwt.get_unverified_header(
-            data["refresh_token"]
-        )["alg"] == "RS256"
-    )
+    assert jwt.get_unverified_header(data["refresh_token"])["alg"] == "RS256"
 
     assert access["sub"] == user_id
     assert refresh["sub"] == user_id
@@ -96,10 +86,8 @@ def test_login_rejects_invalid_credentials(client):
 
     assert response.status_code == 401
 
-    assert (
-        response.json()["detail"]["code"]
-        == "INVALID_CREDENTIALS"
-    )
+    assert response.json()["detail"]["code"] == "INVALID_CREDENTIALS"
+
 
 def test_login_rejects_incorrect_password(client):
     username = f"user_{uuid.uuid4().hex[:12]}"
@@ -124,17 +112,19 @@ def test_login_rejects_incorrect_password(client):
     )
 
     assert response.status_code == 401
-    assert (
-        response.json()["detail"]["code"]
-        == "INVALID_CREDENTIALS"
-    )
+    assert response.json()["detail"]["code"] == "INVALID_CREDENTIALS"
+
 
 pytest.mark.parametrize(
     "user_status",
     [UserStatus.DISABLED, UserStatus.DELETED],
 )
 
-@pytest.mark.parametrize("user_status", [UserStatus.DISABLED, UserStatus.DELETED],)
+
+@pytest.mark.parametrize(
+    "user_status",
+    [UserStatus.DISABLED, UserStatus.DELETED],
+)
 def test_inactive_user_cannot_login(
     client,
     db_session,
@@ -153,9 +143,7 @@ def test_inactive_user_cannot_login(
 
     assert registration.status_code == 201
 
-    user = db_session.scalar(
-        select(User).where(User.username == username)
-    )
+    user = db_session.scalar(select(User).where(User.username == username))
 
     assert user is not None
 
@@ -171,7 +159,4 @@ def test_inactive_user_cannot_login(
     )
 
     assert response.status_code == 401
-    assert (
-        response.json()["detail"]["code"]
-        == "INVALID_CREDENTIALS"
-    )
+    assert response.json()["detail"]["code"] == "INVALID_CREDENTIALS"

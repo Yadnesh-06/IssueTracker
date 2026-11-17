@@ -18,10 +18,7 @@ class Settings(BaseSettings):
     JWT_REFRESH_TOKEN_EXPIRE_DAYS: int = 7
 
     JWT_PRIVATE_KEY_PATH: Path = (
-        Path(__file__).resolve().parents[4]
-        / "secrets"
-        / "jwt"
-        / "private.pem"
+        Path(__file__).resolve().parents[4] / "secrets" / "jwt" / "private.pem"
     )
 
     DATABASE_URL: str
