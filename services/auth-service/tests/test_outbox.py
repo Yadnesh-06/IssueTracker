@@ -2,13 +2,12 @@
 import uuid
 
 import pytest
-from sqlalchemy import func, select
-from sqlalchemy.exc import IntegrityError
-
 from app.models.outbox import OutboxEvent
 from app.models.user import User
 from app.schemas.user import UserRegisterRequest
 from app.services.user_service import register_user
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 
 
 def test_registration_creates_outbox_event(client, db_session):

@@ -2,10 +2,9 @@ import uuid
 
 import jwt
 import pytest
-from sqlalchemy import select
-
 from app.core.config import get_settings
 from app.models.user import User, UserStatus
+from sqlalchemy import select
 
 
 def test_login_issues_valid_rs256_tokens(client):
