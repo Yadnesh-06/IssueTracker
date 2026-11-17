@@ -52,9 +52,11 @@ test:
 
   variables:
     POSTGRES_DB: auth_db
-    POSTGRES_USER: issuetracker
+    POSTGRES_USER: auth_user
     POSTGRES_PASSWORD: ci_test_password
-    DATABASE_URL: "postgresql+psycopg://issuetracker:ci_test_password@postgres:5432/auth_db"
+    AUTH_DB_PASSWORD: ci_test_password
+    AUTH_DB_HOST: postgres
+    AUTH_DB_PORT: "5432"
 
   before_script:
     - python -m pip install --upgrade pip
