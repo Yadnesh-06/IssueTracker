@@ -7,7 +7,6 @@ from sqlalchemy import (
     Index,
     String,
     func,
-    text,
 )
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column

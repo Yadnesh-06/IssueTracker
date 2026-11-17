@@ -1,5 +1,5 @@
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
@@ -61,7 +61,7 @@ def register_user(db: Session, data: UserRegisterRequest) -> User:
 
         # Generate the registration event.
         event_id = uuid.uuid4()
-        occurred_at = datetime.now(timezone.utc)
+        occurred_at = datetime.now(UTC)
 
         event_payload = {
             "event_id": str(event_id),

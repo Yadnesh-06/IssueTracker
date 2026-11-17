@@ -1,11 +1,10 @@
 
-import pytest
 import uuid
 
-from sqlalchemy import func, select
-
-from app.models.user import User
+import pytest
 from app.models.outbox import OutboxEvent
+from app.models.user import User
+from sqlalchemy import func, select
 
 
 def registration_payload(**overrides):
