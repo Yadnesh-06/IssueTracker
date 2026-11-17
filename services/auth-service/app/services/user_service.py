@@ -1,6 +1,8 @@
 import uuid
 from datetime import UTC, datetime
+from uuid import UUID
 
+from common.events import build_event
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -8,8 +10,18 @@ from sqlalchemy.orm import Session
 from app.core.security import hash_password
 from app.models.outbox import OutboxEvent
 from app.models.user import User, UserStatus
-from app.schemas.user import UserRegisterRequest
+from app.schemas.user import (
+    UserProfileUpdateRequest,
+    UserRegisterRequest,
+)
 
+
+class UserNotFoundError(Exception):
+    pass
+
+
+class UserNotActiveError(Exception):
+    pass
 
 class UserAlreadyExistsError(Exception):
     def __init__(self, code: str, message: str):
@@ -125,3 +137,72 @@ def register_user(db: Session, data: UserRegisterRequest) -> User:
         raise
 
     return user
+
+
+def get_user_profile(db: Session, user_id: UUID) -> User:
+    """Retrieve the authenticated user's active profile."""
+
+    user = db.scalar(
+        select(User).where(User.id == user_id)
+    )
+
+    if user is None:
+        raise UserNotFoundError()
+
+    if user.status != UserStatus.ACTIVE:
+        raise UserNotActiveError()
+
+    return user
+
+
+def update_user_profile(
+    db: Session,
+    user_id: UUID,
+    data: UserProfileUpdateRequest,
+    request_id: str | None = None,
+) -> User:
+    user = db.scalar(
+        select(User)
+        .where(User.id == user_id)
+        .with_for_update()
+    )
+
+    if user is None:
+        raise UserNotFoundError()
+
+    if user.status != UserStatus.ACTIVE:
+        raise UserNotActiveError()
+
+    if user.display_name == data.display_name:
+        return user
+
+    try:
+        user.display_name = data.display_name
+        db.flush()
+
+        event = build_event(
+            type="user.updated",
+            payload={
+                "user_id": str(user.id),
+                "username": user.username,
+                "display_name": user.display_name,
+                "status": user.status.value,
+            },
+            request_id=request_id,
+        )
+
+        outbox_event = OutboxEvent(
+            event_id=event.event_id,
+            type=event.type,
+            payload=event.model_dump(mode="json"),
+        )
+
+        db.add(outbox_event)
+        db.commit()
+        db.refresh(user)
+
+        return user
+
+    except Exception:
+        db.rollback()
+        raise

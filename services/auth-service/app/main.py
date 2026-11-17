@@ -8,6 +8,7 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.api.auth import router as auth_router
+from app.api.users import router as users_router
 from app.database import engine
 
 logger = configure_logging("auth")
@@ -68,7 +69,7 @@ async def validation_exception_handler(
 
 
 app.include_router(auth_router)
-
+app.include_router(users_router)
 
 @app.get("/health", tags=["Health"])
 def health_check():
