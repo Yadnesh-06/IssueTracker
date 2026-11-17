@@ -1,8 +1,0 @@
-fastapi
-pydantic
-pydantic-settings
-SQLAlchemy
-psycopg[binary]
-PyJWT
-cryptography
-
