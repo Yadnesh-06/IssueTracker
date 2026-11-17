@@ -1,3 +1,4 @@
+
 stages:
   - lint
   - test
@@ -40,8 +41,6 @@ lint:
 # -------------------------
 # Stage 2: Test
 # -------------------------
-
-
 test:
   stage: test
   image: python:3.13-slim
@@ -58,6 +57,13 @@ test:
 
   before_script:
     - python -m pip install --upgrade pip
+
+    # Generate temporary RSA keys for US-006 login tests
+    - apt-get update && apt-get install -y --no-install-recommends openssl
+    - mkdir -p secrets/jwt
+    - openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:4096 -out secrets/jwt/private.pem
+    - openssl pkey -in secrets/jwt/private.pem -pubout -out secrets/jwt/public.pem
+    - chmod 600 secrets/jwt/private.pem
 
     # Install all application dependencies
     - python -m pip install -r shared/common/requirements.txt
@@ -84,11 +90,9 @@ test:
       cd ../..
       python -m pytest -v services/ shared/
 
-
 # -------------------------
 # Stage 3: Build
 # -------------------------
-
 build:
   stage: build
   image:
@@ -98,7 +102,6 @@ build:
   variables:
     BUILDKITD_FLAGS: "--oci-worker-no-process-sandbox"
 
-  
   script:
     - |
       for service_dir in services/*-service; do
@@ -125,7 +128,6 @@ build:
           --local dockerfile="$service_dir" \
           --output type=oci,dest="$service_dir/$service_name.oci.tar"
       done
-
 
   artifacts:
     paths:
