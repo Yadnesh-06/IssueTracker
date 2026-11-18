@@ -6,10 +6,13 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-COPY requirements.txt .
+COPY services/issue-service/requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY app ./app
+COPY services/issue-service/app ./app
+COPY services/issue-service/alembic ./alembic
+COPY services/issue-service/alembic.ini .
+COPY shared/common ./common
 
 RUN useradd --create-home appuser && chown -R appuser:appuser /app
 USER appuser

@@ -55,6 +55,7 @@ services:
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       DATABASE_URL: postgresql://auth_user:${AUTH_DB_PASSWORD}@postgres:5432/auth_db
       RABBITMQ_URL: amqp://${RABBITMQ_USER:-tracker}:${RABBITMQ_PASSWORD}@rabbitmq:5672/
+      JWT_PUBLIC_KEY: "${JWT_PUBLIC_KEY}"
     depends_on:
       postgres:
         condition: service_healthy
@@ -68,8 +69,8 @@ services:
 
   issue-api:
     build:
-      context: ./services/issue-service
-      dockerfile: Dockerfile
+      context: .
+      dockerfile: services/issue-service/Dockerfile
     container_name: issuetracker-issue-api
     restart: unless-stopped
     environment:
@@ -77,6 +78,7 @@ services:
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       DATABASE_URL: postgresql://issue_user:${ISSUE_DB_PASSWORD}@postgres:5432/issue_db
       RABBITMQ_URL: amqp://${RABBITMQ_USER:-tracker}:${RABBITMQ_PASSWORD}@rabbitmq:5672/
+      JWT_PUBLIC_KEY: "${JWT_PUBLIC_KEY}"
       AUTH_INTERNAL_URL: http://auth-api:8000
     depends_on:
       postgres:
@@ -102,6 +104,7 @@ services:
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       DATABASE_URL: postgresql://activity_user:${ACTIVITY_DB_PASSWORD}@postgres:5432/activity_db
       RABBITMQ_URL: amqp://${RABBITMQ_USER:-tracker}:${RABBITMQ_PASSWORD}@rabbitmq:5672/
+      JWT_PUBLIC_KEY: "${JWT_PUBLIC_KEY}"
       ISSUE_INTERNAL_URL: http://issue-api:8000
     depends_on:
       postgres:
@@ -127,6 +130,7 @@ services:
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       DATABASE_URL: postgresql://notify_user:${NOTIFY_DB_PASSWORD}@postgres:5432/notify_db
       RABBITMQ_URL: amqp://${RABBITMQ_USER:-tracker}:${RABBITMQ_PASSWORD}@rabbitmq:5672/
+      JWT_PUBLIC_KEY: "${JWT_PUBLIC_KEY}"
     depends_on:
       postgres:
         condition: service_healthy
@@ -150,6 +154,7 @@ services:
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       DATABASE_URL: postgresql://auth_user:${AUTH_DB_PASSWORD}@postgres:5432/auth_db
       RABBITMQ_URL: amqp://${RABBITMQ_USER:-tracker}:${RABBITMQ_PASSWORD}@rabbitmq:5672/
+      JWT_PUBLIC_KEY: "${JWT_PUBLIC_KEY}"
     depends_on:
       postgres:
         condition: service_healthy
@@ -158,8 +163,8 @@ services:
 
   issue-worker:
     build:
-      context: ./services/issue-service
-      dockerfile: Dockerfile
+      context: .
+      dockerfile: services/issue-service/Dockerfile
     container_name: issuetracker-issue-worker
     restart: unless-stopped
     command: ["python", "-m", "app.worker"]
@@ -168,6 +173,7 @@ services:
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       DATABASE_URL: postgresql://issue_user:${ISSUE_DB_PASSWORD}@postgres:5432/issue_db
       RABBITMQ_URL: amqp://${RABBITMQ_USER:-tracker}:${RABBITMQ_PASSWORD}@rabbitmq:5672/
+      JWT_PUBLIC_KEY: "${JWT_PUBLIC_KEY}"
     depends_on:
       postgres:
         condition: service_healthy
@@ -186,6 +192,7 @@ services:
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       DATABASE_URL: postgresql://activity_user:${ACTIVITY_DB_PASSWORD}@postgres:5432/activity_db
       RABBITMQ_URL: amqp://${RABBITMQ_USER:-tracker}:${RABBITMQ_PASSWORD}@rabbitmq:5672/
+      JWT_PUBLIC_KEY: "${JWT_PUBLIC_KEY}"
     depends_on:
       postgres:
         condition: service_healthy
@@ -204,6 +211,7 @@ services:
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       DATABASE_URL: postgresql://notify_user:${NOTIFY_DB_PASSWORD}@postgres:5432/notify_db
       RABBITMQ_URL: amqp://${RABBITMQ_USER:-tracker}:${RABBITMQ_PASSWORD}@rabbitmq:5672/
+      JWT_PUBLIC_KEY: "${JWT_PUBLIC_KEY}"
     depends_on:
       postgres:
         condition: service_healthy
