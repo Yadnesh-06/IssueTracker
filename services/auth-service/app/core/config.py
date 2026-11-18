@@ -31,6 +31,11 @@ class Settings(BaseSettings):
     JWT_ALGORITHM: Literal["RS256"] = "RS256"
     JWT_ACCESS_TOKEN_EXPIRE_MINUTES: int = 15
     JWT_REFRESH_TOKEN_EXPIRE_DAYS: int = 7
+    REFRESH_COOKIE_NAME: str = "refresh_token"
+    REFRESH_COOKIE_PATH: str = "/api/auth"
+    REFRESH_COOKIE_SAMESITE: Literal["lax"] = "lax"
+
+    FRONTEND_ORIGIN: str = "http://localhost:5173"
 
     JWT_PRIVATE_KEY_PATH: Path = Field(
         default=ROOT_DIR / "secrets" / "jwt" / "private.pem"

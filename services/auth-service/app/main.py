@@ -1,3 +1,5 @@
+from urllib.parse import urlsplit
+
 from common.database import check_database_health
 from common.exceptions import register_exception_handlers
 from common.logging import configure_logging
@@ -9,6 +11,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.api.auth import router as auth_router
 from app.api.users import router as users_router
+from app.core.config import get_settings
 from app.database import engine
 
 logger = configure_logging("auth")
@@ -67,6 +70,57 @@ async def validation_exception_handler(
         },
     )
 
+
+@app.middleware("http")
+async def validate_auth_cookie_origin(request: Request, call_next):
+    """Protect cookie-authenticated endpoints against cross-origin requests."""
+
+    protected_paths = {
+        "/api/auth/refresh",
+        "/api/auth/logout",
+    }
+
+    if (
+        request.method == "POST"
+        and request.url.path in protected_paths
+    ):
+        settings = get_settings()
+        allowed_origin = settings.FRONTEND_ORIGIN.rstrip("/")
+
+        origin = request.headers.get("origin")
+        referer = request.headers.get("referer")
+
+        def reject_request():
+            return JSONResponse(
+                status_code=403,
+                content={
+                    "detail": {
+                        "code": "FORBIDDEN_ORIGIN",
+                        "message": "Request origin is not allowed",
+                    }
+                },
+            )
+
+        if origin is not None:
+            if origin != allowed_origin:
+                return reject_request()
+
+        elif referer is not None:
+            try:
+                parsed = urlsplit(referer)
+                referer_origin = (
+                    f"{parsed.scheme}://{parsed.netloc}"
+                )
+            except ValueError:
+                return reject_request()
+
+            if referer_origin != allowed_origin:
+                return reject_request()
+
+        # Requests with neither Origin nor Referer are allowed here
+        # for non-browser clients and existing integration tests.
+
+    return await call_next(request)
 
 app.include_router(auth_router)
 app.include_router(users_router)

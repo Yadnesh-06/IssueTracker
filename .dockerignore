@@ -1,26 +1,51 @@
-﻿.git
+# Git metadata
+.git
 .gitlab
-.venv/
-**/.venv/
-venv/
-**/venv/
+.gitignore
 
-__pycache__/
-**/__pycache__/
-.pytest_cache/
-**/.pytest_cache/
-.ruff_cache/
-**/.ruff_cache/
-
-node_modules/
-**/node_modules/
-
+# Environment files and secrets
 .env
 .env.*
+**/.env
+**/.env.*
 !.env.example
-
 secrets/
 **/secrets/
 *.pem
 *.key
+
+# Python virtual environments
+venv/
+**/venv/
+.venv/
+**/.venv/
+
+# Python cache and test artifacts
+__pycache__/
+**/__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+**/.pytest_cache/
+.ruff_cache/
+**/.ruff_cache/
+**/.mypy_cache/
+**/.coverage
+**/htmlcov/
+
+# Frontend dependencies and build output
+node_modules/
+**/node_modules/
+**/dist/
+**/coverage/
+
+# IDE and operating system files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Documentation and temporary files
+*.log
+*.tmp
 *.backup
