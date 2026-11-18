@@ -1,3 +1,4 @@
+
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
@@ -5,7 +6,16 @@ from typing import Literal
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-ROOT_DIR = Path(__file__).resolve().parents[4]
+CONFIG_FILE = Path(__file__).resolve()
+
+ROOT_DIR = next(
+    (
+        parent
+        for parent in CONFIG_FILE.parents
+        if (parent / "pyproject.toml").is_file()
+    ),
+    CONFIG_FILE.parents[2],
+)
 
 
 class Settings(BaseSettings):
@@ -22,8 +32,8 @@ class Settings(BaseSettings):
     JWT_ACCESS_TOKEN_EXPIRE_MINUTES: int = 15
     JWT_REFRESH_TOKEN_EXPIRE_DAYS: int = 7
 
-    JWT_PRIVATE_KEY_PATH: Path = (
-        ROOT_DIR / "secrets" / "jwt" / "private.pem"
+    JWT_PRIVATE_KEY_PATH: Path = Field(
+        default=ROOT_DIR / "secrets" / "jwt" / "private.pem"
     )
 
     AUTH_DB_PASSWORD: str = Field(...)
