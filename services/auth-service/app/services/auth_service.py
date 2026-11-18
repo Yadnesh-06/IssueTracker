@@ -10,14 +10,14 @@ from app.core.security import (
     verify_refresh_token,
 )
 from app.models.user import User, UserStatus
-from app.schemas.auth_schema import LoginRequest, TokenResponse
+from app.schemas.auth_schema import LoginRequest, TokenPair
 
 
 class InvalidCredentialsError(Exception):
     """Raised when login credentials are invalid."""
 
 
-def login_user(db: Session, data: LoginRequest) -> TokenResponse:
+def login_user(db: Session, data: LoginRequest) -> TokenPair:
     """Authenticate a user and issue JWT tokens."""
 
     user = db.scalar(
@@ -44,16 +44,13 @@ def login_user(db: Session, data: LoginRequest) -> TokenResponse:
         username=user.username,
     )
 
-    return TokenResponse(
+    return TokenPair(
         access_token=access_token,
         refresh_token=refresh_token,
     )
 
 
-def refresh_users_session(
-    db: Session,
-    refresh_token: str,
-) -> TokenResponse:
+def refresh_users_session(db: Session, refresh_token: str) -> TokenPair:
     """Issue a new token pair for a valid refresh session."""
 
     user_id = verify_refresh_token(refresh_token)
@@ -73,7 +70,7 @@ def refresh_users_session(
         username=user.username,
     )
 
-    return TokenResponse(
+    return TokenPair(
         access_token=access_token,
         refresh_token=new_refresh_token,
     )
