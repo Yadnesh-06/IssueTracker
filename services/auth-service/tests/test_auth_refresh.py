@@ -1,4 +1,3 @@
-
 import uuid
 from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
@@ -6,12 +5,12 @@ from unittest.mock import patch
 import jwt
 import pytest
 from app.core.config import get_settings
+from app.models.refresh_session import RefreshSession
 from app.models.user import User, UserStatus
 from common.auth import verify_access_token
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from sqlalchemy import select
-
 
 COOKIE_NAME = "refresh_token"
 REFRESH_URL = "/api/auth/refresh"
@@ -51,6 +50,7 @@ def register_and_login(client):
         "refresh_token": login.cookies[COOKIE_NAME],
     }
 
+
 def set_refresh_cookie(client, token):
     """Replace existing cookies with the refresh token being tested."""
 
@@ -81,9 +81,7 @@ def test_valid_refresh_token_issues_new_token_pair(client):
     assert COOKIE_NAME in response.cookies
 
     settings = get_settings()
-    public_key = (
-        settings.JWT_PRIVATE_KEY_PATH.parent / "public.pem"
-    ).read_bytes()
+    public_key = (settings.JWT_PRIVATE_KEY_PATH.parent / "public.pem").read_bytes()
 
     access = jwt.decode(
         data["access_token"],
@@ -179,11 +177,7 @@ def test_inactive_user_cannot_refresh(
 ):
     user_data, login = register_and_login(client)
 
-    user = db_session.scalar(
-        select(User).where(
-            User.id == uuid.UUID(user_data["id"])
-        )
-    )
+    user = db_session.scalar(select(User).where(User.id == uuid.UUID(user_data["id"])))
 
     assert user is not None
 
@@ -307,9 +301,7 @@ def test_refreshed_access_token_works_with_shared_auth(client):
 
     settings = get_settings()
 
-    public_key = (
-        settings.JWT_PRIVATE_KEY_PATH.parent / "public.pem"
-    ).read_text()
+    public_key = (settings.JWT_PRIVATE_KEY_PATH.parent / "public.pem").read_text()
 
     with patch.dict(
         "os.environ",
@@ -321,45 +313,28 @@ def test_refreshed_access_token_works_with_shared_auth(client):
     assert current_user.username == user["username"]
 
 
-
-def test_old_refresh_token_remains_valid(client):
-    """Previously issued refresh JWTs remain valid until expiry."""
+def test_old_refresh_token_cannot_be_reused(client):
+    """A consumed refresh token cannot be used again."""
 
     _, login = register_and_login(client)
 
     original_refresh_token = login["refresh_token"]
 
-    # Avoid interference from the client's stored cookies.
-    client.cookies.clear()
-
-    # First refresh using the original token.
-    first_response = client.post(
-        REFRESH_URL,
-        headers={
-            "Cookie": f"refresh_token={original_refresh_token}",
-        },
-    )
+    # Use the cookie automatically stored during login.
+    first_response = client.post(REFRESH_URL)
 
     assert first_response.status_code == 200
     assert first_response.json()["access_token"]
 
-    # Clear the newly issued cookie so it cannot influence the test.
-    client.cookies.clear()
+    # Replace the new cookie with the consumed token.
+    set_refresh_cookie(client, original_refresh_token)
 
-    # Reuse the exact same original refresh token.
-    second_response = client.post(
-        REFRESH_URL,
-        headers={
-            "Cookie": f"refresh_token={original_refresh_token}",
-        },
-    )
+    second_response = client.post(REFRESH_URL)
 
-    assert second_response.status_code == 200
-    assert second_response.json()["access_token"]
+    assert second_response.status_code == 401
+    assert second_response.json()["detail"]["code"] == "INVALID_TOKEN"
 
-    # The backend still issues refresh cookies.
-    assert COOKIE_NAME in second_response.cookies
-
+    assert "max-age=0" in second_response.headers["set-cookie"].lower()
 
 
 def test_refresh_without_cookie_is_rejected(client):
@@ -367,7 +342,6 @@ def test_refresh_without_cookie_is_rejected(client):
 
     assert response.status_code == 401
     assert response.json()["detail"]["code"] == "INVALID_TOKEN"
-
 
 
 def test_invalid_refresh_clears_cookie(client):
@@ -402,10 +376,7 @@ def test_invalid_refresh_clears_cookie(client):
     subsequent_response = client.post(REFRESH_URL)
 
     assert subsequent_response.status_code == 401
-    assert (
-        subsequent_response.json()["detail"]["code"]
-        == "INVALID_TOKEN"
-    )
+    assert subsequent_response.json()["detail"]["code"] == "INVALID_TOKEN"
 
 
 def test_logout_clears_refresh_cookie(client):
@@ -424,6 +395,45 @@ def test_logout_clears_refresh_cookie(client):
     assert "httponly" in set_cookie
 
     assert COOKIE_NAME not in client.cookies
+
+    refresh_response = client.post(REFRESH_URL)
+
+    assert refresh_response.status_code == 401
+    assert refresh_response.json()["detail"]["code"] == "INVALID_TOKEN"
+
+
+def test_logout_revokes_refresh_session_in_database(
+    client,
+    db_session,
+):
+    """Logout must revoke the active refresh session."""
+
+    _, login = register_and_login(client)
+
+    refresh_token = login["refresh_token"]
+
+    from app.services.refresh_session_service import hash_refresh_token
+
+    session = db_session.scalar(
+        select(RefreshSession).where(
+            RefreshSession.token_hash == hash_refresh_token(refresh_token)
+        )
+    )
+
+    assert session is not None
+    assert session.used_at is None
+    assert session.revoked_at is None
+
+    response = client.post("/api/auth/logout")
+
+    assert response.status_code == 204
+
+    db_session.refresh(session)
+
+    assert session.revoked_at is not None
+
+    # Reintroduce the revoked token deliberately.
+    set_refresh_cookie(client, refresh_token)
 
     refresh_response = client.post(REFRESH_URL)
 

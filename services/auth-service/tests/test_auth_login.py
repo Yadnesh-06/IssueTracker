@@ -7,7 +7,6 @@ from app.models.user import User, UserStatus
 from sqlalchemy import select
 
 
-
 def test_login_issues_valid_rs256_tokens(client):
     username = f"user_{uuid.uuid4().hex[:12]}"
     password = "Password123"

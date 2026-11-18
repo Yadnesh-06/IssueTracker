@@ -11,8 +11,8 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.api.auth import router as auth_router
 from app.api.users import router as users_router
-from app.database import engine
 from app.core.config import get_settings
+from app.database import engine
 
 logger = configure_logging("auth")
 

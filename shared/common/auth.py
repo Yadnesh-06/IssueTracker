@@ -1,8 +1,8 @@
 
 import os
 from dataclasses import dataclass
-from uuid import UUID
 from pathlib import Path
+from uuid import UUID
 
 import jwt
 from fastapi import Depends, HTTPException, status
