@@ -1,3 +1,4 @@
+
 import logging
 import uuid
 from datetime import UTC, datetime
@@ -26,12 +27,14 @@ from app.services.storage_service import (
 
 logger = logging.getLogger(__name__)
 
+
 class UserNotFoundError(Exception):
     pass
 
 
 class UserNotActiveError(Exception):
     pass
+
 
 class UserAlreadyExistsError(Exception):
     def __init__(self, code: str, message: str):
@@ -77,11 +80,9 @@ def register_user(db: Session, data: UserRegisterRequest) -> User:
     )
 
     try:
-        # Insert the user first so its generated UUID is available.
         db.add(user)
         db.flush()
 
-        # Generate the registration event.
         event_id = uuid.uuid4()
         occurred_at = datetime.now(UTC)
 
@@ -109,14 +110,12 @@ def register_user(db: Session, data: UserRegisterRequest) -> User:
 
         db.add(outbox_event)
 
-        # Both records are committed in the same transaction.
         db.commit()
         db.refresh(user)
 
     except IntegrityError:
         db.rollback()
 
-        # Handle concurrent duplicate registration requests.
         existing_username = db.scalar(
             select(User.id).where(
                 func.lower(User.username) == normalized_username
@@ -142,7 +141,6 @@ def register_user(db: Session, data: UserRegisterRequest) -> User:
         raise
 
     except Exception:
-        # Never leave a partially completed transaction.
         db.rollback()
         raise
 
@@ -163,7 +161,6 @@ def get_user_profile(db: Session, user_id: UUID) -> User:
         raise UserNotActiveError()
 
     return user
-
 
 
 def update_user_profile(
@@ -187,7 +184,6 @@ def update_user_profile(
     try:
         changed = False
 
-        # Update only fields explicitly supplied in the PATCH request.
         for field in ("display_name", "bio", "job_title"):
             if field not in data.model_fields_set:
                 continue
@@ -198,7 +194,6 @@ def update_user_profile(
                 setattr(user, field, new_value)
                 changed = True
 
-        # Do not create an event for a no-op update.
         if not changed:
             return user
 
@@ -212,8 +207,8 @@ def update_user_profile(
                 "display_name": user.display_name,
                 "bio": user.bio,
                 "job_title": user.job_title,
-                "status": user.status.value,
                 "profile_picture_key": user.profile_picture_key,
+                "status": user.status.value,
             },
             request_id=request_id,
         )
@@ -312,7 +307,6 @@ def upload_user_profile_picture(
 
         raise
 
-    # Delete the previous image only after the database commit succeeds.
     if old_object_key and old_object_key != object_key:
         try:
             delete_profile_picture(old_object_key)
@@ -346,7 +340,6 @@ def delete_user_profile_picture(
 
     old_object_key = user.profile_picture_key
 
-    # Deleting an already absent picture is a no-op.
     if old_object_key is None:
         return user
 
@@ -382,8 +375,6 @@ def delete_user_profile_picture(
         db.rollback()
         raise
 
-    # The database update is already committed. A failed S3 deletion
-    # must not make the API report that the database operation failed.
     try:
         delete_profile_picture(old_object_key)
     except StorageOperationError:
@@ -394,6 +385,54 @@ def delete_user_profile_picture(
 
     return user
 
+
+def delete_user_account(
+    db: Session,
+    user_id: UUID,
+    request_id: str | None = None,
+) -> None:
+    """Soft-delete an account and create its outbox event atomically."""
+
+    user = db.scalar(
+        select(User)
+        .where(User.id == user_id)
+        .with_for_update()
+    )
+
+    if user is None:
+        raise UserNotFoundError()
+
+    if user.status != UserStatus.ACTIVE:
+        raise UserNotActiveError()
+
+    try:
+        user.status = UserStatus.DELETED
+        user.deleted_at = datetime.now(UTC)
+        user.email = None
+        user.display_name = None
+        user.username = f"deleted-{user.id}"
+
+        db.flush()
+
+        event = build_event(
+            type="user.deleted",
+            payload={"user_id": str(user.id)},
+            request_id=request_id,
+        )
+
+        db.add(
+            OutboxEvent(
+                event_id=event.event_id,
+                type=event.type,
+                payload=event.model_dump(mode="json"),
+            )
+        )
+
+        db.commit()
+
+    except Exception:
+        db.rollback()
+        raise
 
 
 def search_users(
@@ -444,7 +483,6 @@ def search_users(
         )
         for user in users
     ]
-
 
 
 def get_users_by_ids(

@@ -1,3 +1,4 @@
+
 from typing import Annotated
 from uuid import uuid4
 
@@ -9,6 +10,7 @@ from fastapi import (
     HTTPException,
     Query,
     Request,
+    Response,
     UploadFile,
     status,
 )
@@ -35,6 +37,7 @@ from app.services.storage_service import (
 from app.services.user_service import (
     UserNotActiveError,
     UserNotFoundError,
+    delete_user_account,
     delete_user_profile_picture,
     get_user_profile,
     get_users_by_ids,
@@ -213,7 +216,6 @@ async def upload_my_profile_picture(
         await file.close()
 
 
-
 @router.delete("/me/profile-picture", response_model=UserProfileResponse)
 def delete_my_profile_picture(
     request: Request,
@@ -256,6 +258,38 @@ def delete_my_profile_picture(
             },
         ) from exc
 
+
+@router.delete("/me", status_code=status.HTTP_204_NO_CONTENT)
+def delete_my_account(
+    request: Request,
+    current_user: Annotated[CurrentUser, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+) -> Response:
+    try:
+        delete_user_account(
+            db,
+            current_user.id,
+            request_id=request.state.request_id,
+        )
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+    except UserNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={
+                "code": "USER_NOT_FOUND",
+                "message": "User not found",
+            },
+        ) from exc
+
+    except UserNotActiveError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "code": "ACCOUNT_NOT_ACTIVE",
+                "message": "Account is not active",
+            },
+        ) from exc
 
 
 @router.get("/search", response_model=UserSearchResponse)

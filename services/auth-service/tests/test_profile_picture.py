@@ -2,16 +2,15 @@ import uuid
 from io import BytesIO
 
 import pytest
-from common.auth import CurrentUser, get_current_user
-from PIL import Image
-from sqlalchemy import func, select
-
 from app.api import users as users_api
 from app.main import app
 from app.models.outbox import OutboxEvent
 from app.models.user import User, UserStatus
 from app.services import user_service
 from app.services.storage_service import StorageOperationError
+from common.auth import CurrentUser, get_current_user
+from PIL import Image
+from sqlalchemy import func, select
 
 
 def create_user(db_session, status=UserStatus.ACTIVE, picture_key=None):

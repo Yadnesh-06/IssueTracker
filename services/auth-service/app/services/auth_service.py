@@ -1,3 +1,4 @@
+import jwt
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -5,6 +6,7 @@ from app.core.security import (
     DUMMY_HASH,
     create_access_token,
     create_refresh_token,
+    decode_refresh_token,
     verify_password,
 )
 from app.models.user import User, UserStatus
@@ -15,11 +17,20 @@ class InvalidCredentialsError(Exception):
     pass
 
 
-def login_user(db: Session, data: LoginRequest) -> TokenResponse:
-    """Authenticate a user and issue JWT Tokens."""
+class InvalidRefreshTokenError(Exception):
+    pass
 
+
+class UserNotActiveError(Exception):
+    pass
+
+
+def login_user(db: Session, data: LoginRequest) -> TokenResponse:
+    """Authenticate a user and issue JWT tokens."""
     user = db.scalar(
-        select(User).where(func.lower(User.username) == data.username.lower())
+        select(User).where(
+            func.lower(User.username) == data.username.lower()
+        )
     )
 
     if user is None:
@@ -32,7 +43,28 @@ def login_user(db: Session, data: LoginRequest) -> TokenResponse:
     if user.status != UserStatus.ACTIVE:
         raise InvalidCredentialsError()
 
-    access_token = create_access_token(user.id)
-    refresh_token = create_refresh_token(user.id)
+    return TokenResponse(
+        access_token=create_access_token(user.id),
+        refresh_token=create_refresh_token(user.id),
+    )
 
-    return TokenResponse(access_token=access_token, refresh_token=refresh_token)
+
+def refresh_access_token(
+    db: Session,
+    refresh_token: str,
+) -> TokenResponse:
+    """Issue a new access token only for an active user."""
+    try:
+        user_id = decode_refresh_token(refresh_token)
+    except (jwt.InvalidTokenError, ValueError, KeyError) as exc:
+        raise InvalidRefreshTokenError() from exc
+
+    user = db.scalar(select(User).where(User.id == user_id))
+
+    if user is None or user.status != UserStatus.ACTIVE:
+        raise UserNotActiveError()
+
+    return TokenResponse(
+        access_token=create_access_token(user.id),
+        refresh_token=refresh_token,
+    )

@@ -51,9 +51,11 @@ test:
 
   variables:
     POSTGRES_DB: auth_db
-    POSTGRES_USER: issuetracker
+    POSTGRES_USER: auth_user
     POSTGRES_PASSWORD: ci_test_password
-    DATABASE_URL: "postgresql+psycopg://issuetracker:ci_test_password@postgres:5432/auth_db"
+    AUTH_DB_PASSWORD: ci_test_password
+    AUTH_DB_HOST: postgres
+    AUTH_DB_PORT: "5432"
 
   before_script:
     - python -m pip install --upgrade pip
@@ -82,6 +84,14 @@ test:
 
     # Check dependencies before running tests
     - python -m pip check
+
+    # Generate ephemeral RSA keys required by JWT tests
+    - apt-get update && apt-get install -y --no-install-recommends openssl && rm -rf /var/lib/apt/lists/*
+    - mkdir -p secrets/jwt
+    - openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:4096 -out secrets/jwt/private.pem
+    - openssl pkey -in secrets/jwt/private.pem -pubout -out secrets/jwt/public.pem
+    - chmod 600 secrets/jwt/private.pem
+    - chmod 644 secrets/jwt/public.pem
 
   script:
     - |

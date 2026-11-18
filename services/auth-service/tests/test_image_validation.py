@@ -1,13 +1,12 @@
 from io import BytesIO
 
 import pytest
-from PIL import Image
-
 from app.services.image_validation import (
     MAX_PROFILE_PICTURE_SIZE,
     InvalidProfilePictureError,
     validate_profile_picture,
 )
+from PIL import Image
 
 
 def create_image(image_format: str) -> bytes:
