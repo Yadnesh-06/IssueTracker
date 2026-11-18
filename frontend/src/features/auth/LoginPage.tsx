@@ -7,6 +7,9 @@ import { ApiError } from '../../api/ApiError'
 export function LoginPage() {
   const navigate = useNavigate()
   const location = useLocation()
+  const registrationSuccessful = (
+  location.state as { registered?: boolean } | null
+)?.registered === true
   const { login } = useAuth()
 
   const [email, setEmail] = useState('')
@@ -55,6 +58,16 @@ export function LoginPage() {
           Sign in to your account to continue.
         </p>
       </div>
+
+      {registrationSuccessful && (
+        <div
+            role="status"
+            className="mb-5 rounded-lg border border-green-200 bg-green-50 px-4 py-3 text-sm text-green-800"
+        >
+            Your account has been created successfully.
+            You can now sign in.
+        </div>
+      )}
 
       <form onSubmit={handleSubmit} className="space-y-5">
         <div>

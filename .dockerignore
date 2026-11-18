@@ -1,0 +1,43 @@
+
+# Git metadata
+.git
+.gitignore
+
+# Environment files and secrets
+.env
+.env.*
+**/.env
+**/.env.*
+secrets/
+**/secrets/
+
+# Python virtual environments
+venv/
+**/venv/
+.venv/
+**/.venv/
+
+# Python cache and test artifacts
+**/__pycache__/
+**/*.pyc
+**/*.pyo
+**/.pytest_cache/
+**/.ruff_cache/
+**/.mypy_cache/
+**/.coverage
+**/htmlcov/
+
+# Frontend dependencies and build output
+**/node_modules/
+**/dist/
+**/coverage/
+
+# IDE and operating system files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Documentation and temporary files
+*.log
+*.tmp

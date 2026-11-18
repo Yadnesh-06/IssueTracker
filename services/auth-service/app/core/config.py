@@ -23,8 +23,8 @@ class Settings(BaseSettings):
 
     FRONTEND_ORIGIN: str = "http://localhost:5173"
 
-    JWT_PRIVATE_KEY_PATH: Path = (
-        Path(__file__).resolve().parents[4] / "secrets" / "jwt" / "private.pem"
+    JWT_PRIVATE_KEY_PATH: Path = Path(
+        "secrets/jwt/private.pem"
     )
 
     DATABASE_URL: str
