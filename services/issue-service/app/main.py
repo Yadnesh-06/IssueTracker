@@ -24,7 +24,7 @@ app.add_middleware(
     service_name="issue",
 )
 
-app.include_router(projects_router)
+app.include_router(projects_router, prefix="/api")
 
 
 @app.get("/health", tags=["Health"])

@@ -1,7 +1,7 @@
 from typing import Annotated
 
-from common.auth import get_current_user
-from fastapi import APIRouter, Depends, HTTPException, status
+from common.auth import CurrentUser, get_current_user
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -13,7 +13,6 @@ from app.schemas import ProjectCreate, ProjectResponse
 router = APIRouter(
     prefix="/projects",
     tags=["Projects"],
-    dependencies=[Depends(get_current_user)],
 )
 
 
@@ -24,10 +23,14 @@ router = APIRouter(
 )
 def create_project(
     project_data: ProjectCreate,
+    current_user: Annotated[CurrentUser, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ):
     project = Project(
-        project_key=project_data.project_key,
+        key=project_data.key,
+        name=project_data.name,
+        created_by=current_user.id,
+        issue_counter=0,
     )
 
     db.add(project)
@@ -40,8 +43,8 @@ def create_project(
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail={
-                "code": "PROJECT_KEY_ALREADY_EXISTS",
-                "message": "A project with this key already exists",
+                "code": "PROJECT_KEY_TAKEN",
+                "message": "A project with this key already exists.",
             },
         ) from exc
 
@@ -53,10 +56,13 @@ def create_project(
     response_model=list[ProjectResponse],
 )
 def get_projects(
+    current_user: Annotated[CurrentUser, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+    offset: Annotated[int, Query(ge=0)] = 0,
 ):
     projects = db.scalars(
-        select(Project).order_by(Project.project_key)
+        select(Project).order_by(Project.key).limit(limit).offset(offset)
     ).all()
 
     return projects

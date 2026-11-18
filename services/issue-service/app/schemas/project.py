@@ -1,3 +1,4 @@
+from datetime import datetime
 from typing import Annotated
 from uuid import UUID
 
@@ -8,17 +9,30 @@ ProjectKey = Annotated[
     StringConstraints(
         min_length=2,
         max_length=10,
-        pattern=r"^[A-Za-z]+$",
+        pattern=r"^[A-Z]{2,10}$",
+    ),
+]
+
+ProjectName = Annotated[
+    str,
+    StringConstraints(
+        min_length=1,
+        max_length=100,
     ),
 ]
 
 
 class ProjectCreate(BaseModel):
-    project_key: ProjectKey
+    key: ProjectKey
+    name: ProjectName
 
 
 class ProjectResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: UUID
-    project_key: str
+    key: str
+    name: str
+    issue_counter: int
+    created_by: UUID | None
+    created_at: datetime
