@@ -1,4 +1,3 @@
-
 import { createBrowserRouter, Navigate } from 'react-router-dom'
 
 import {
@@ -6,6 +5,8 @@ import {
   RegisterPlaceholder,
   ProjectsPlaceholder,
 } from './components/PlaceholderPages'
+
+import { ProtectedRoute } from './auth/ProtectedRoute'
 
 export const router = createBrowserRouter([
   {
@@ -21,8 +22,13 @@ export const router = createBrowserRouter([
     element: <RegisterPlaceholder />,
   },
   {
-    path: '/projects',
-    element: <ProjectsPlaceholder />,
+    element: <ProtectedRoute />,
+    children: [
+      {
+        path: '/projects',
+        element: <ProjectsPlaceholder />,
+      },
+    ],
   },
   {
     path: '*',
