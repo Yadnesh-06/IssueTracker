@@ -1,16 +1,13 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi.responses import JSONResponse
+from fastapi import APIRouter, Cookie, Depends, HTTPException, Response, status
 from sqlalchemy.orm import Session
 
+from app.core.config import get_settings
 from app.core.security import InvalidRefreshTokenError
 from app.database import get_db
-from app.schemas.auth_schema import (
-    LoginRequest,
-    RefreshRequest,
-    RefreshResponse,
-    TokenResponse,
-)
+from app.schemas.auth_schema import AccessTokenResponse, LoginRequest
 from app.schemas.user import UserRegisterRequest, UserResponse
 from app.services.auth_service import (
     InvalidCredentialsError,
@@ -25,15 +22,34 @@ from app.services.user_service import (
 router = APIRouter(prefix="/api/auth", tags=["Authentication"])
 
 
-@router.post(
-    "/register",
-    response_model=UserResponse,
-    status_code=status.HTTP_201_CREATED,
-)
-def register(
-    data: UserRegisterRequest,
-    db: Annotated[Session, Depends(get_db)],
-) -> UserResponse:
+def set_refresh_cookie(response: Response, refresh_token: str) -> None:
+    """Store the refresh token in an HTTP-only browser session cookie."""
+    settings = get_settings()
+
+    response.set_cookie(
+        key=settings.REFRESH_COOKIE_NAME,
+        value=refresh_token,
+        httponly=True,
+        secure=settings.APP_ENV.lower() != "development",
+        samesite=settings.REFRESH_COOKIE_SAMESITE,
+        path=settings.REFRESH_COOKIE_PATH,
+    )
+
+
+def clear_refresh_cookie(response: Response) -> None:
+    settings = get_settings()
+
+    response.delete_cookie(
+        key=settings.REFRESH_COOKIE_NAME,
+        path=settings.REFRESH_COOKIE_PATH,
+        secure=settings.APP_ENV.lower() != "development",
+        httponly=True,
+        samesite=settings.REFRESH_COOKIE_SAMESITE,
+    )
+
+
+@router.post("/register", response_model=UserResponse, status_code=status.HTTP_201_CREATED,)
+def register(data: UserRegisterRequest, db: Annotated[Session, Depends(get_db)]) -> UserResponse:
     try:
         user = register_user(db, data)
         return UserResponse.model_validate(user)
@@ -48,17 +64,16 @@ def register(
         ) from exc
 
 
-@router.post(
-    "/login",
-    response_model=TokenResponse,
-    status_code=status.HTTP_200_OK,
-)
-def login(
-    data: LoginRequest,
-    db: Annotated[Session, Depends(get_db)],
-) -> TokenResponse:
+@router.post("/login", response_model=AccessTokenResponse, status_code=status.HTTP_200_OK)
+def login(data: LoginRequest, response: Response, db: Annotated[Session, Depends(get_db)]) -> AccessTokenResponse:
     try:
-        return login_user(db, data)
+        tokens = login_user(db, data)
+
+        set_refresh_cookie(response, tokens.refresh_token)
+
+        return AccessTokenResponse(
+            access_token=tokens.access_token,
+        )
 
     except InvalidCredentialsError as exc:
         raise HTTPException(
@@ -71,34 +86,48 @@ def login(
         ) from exc
 
 
-@router.post(
-    "/refresh",
-    response_model=RefreshResponse,
-    status_code=status.HTTP_200_OK,
-)
+
+@router.post("/refresh", response_model=AccessTokenResponse, status_code=status.HTTP_200_OK)
 def refresh(
-    data: RefreshRequest,
+    response: Response,
     db: Annotated[Session, Depends(get_db)],
-) -> RefreshResponse:
-    """Refresh an authenticated user's session."""
+    refresh_token: Annotated[str | None, Cookie(alias="refresh_token")] = None,
+) -> AccessTokenResponse | JSONResponse:
+    """Renew an authenticated session using the refresh cookie."""
 
     try:
+        if not refresh_token:
+            raise InvalidRefreshTokenError()
+
         tokens = refresh_users_session(
             db=db,
-            refresh_token=data.refresh,
+            refresh_token=refresh_token,
         )
 
-        return RefreshResponse(
-            access=tokens.access_token,
-            refresh=tokens.refresh_token,
+        set_refresh_cookie(response, tokens.refresh_token)
+
+        return AccessTokenResponse(
+            access_token=tokens.access_token,
         )
 
-    except InvalidRefreshTokenError as exc:
-        raise HTTPException(
+    except InvalidRefreshTokenError:
+        error_response = JSONResponse(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail={
-                "code": "INVALID_TOKEN",
-                "message": "Invalid or expired refresh token",
+            content={
+                "detail": {
+                    "code": "INVALID_TOKEN",
+                    "message": "Invalid or expired refresh token",
+                }
             },
             headers={"WWW-Authenticate": "Bearer"},
-        ) from exc
+        )
+
+        clear_refresh_cookie(error_response)
+
+        return error_response
+
+
+@router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
+def logout(response: Response) -> None:
+    """Clear the browser's refresh session cookie."""
+    clear_refresh_cookie(response)

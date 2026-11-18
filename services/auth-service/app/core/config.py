@@ -17,8 +17,14 @@ class Settings(BaseSettings):
     JWT_ACCESS_TOKEN_EXPIRE_MINUTES: int = 15
     JWT_REFRESH_TOKEN_EXPIRE_DAYS: int = 7
 
-    JWT_PRIVATE_KEY_PATH: Path = (
-        Path(__file__).resolve().parents[4] / "secrets" / "jwt" / "private.pem"
+    REFRESH_COOKIE_NAME: str = "refresh_token"
+    REFRESH_COOKIE_PATH: str = "/api/auth"
+    REFRESH_COOKIE_SAMESITE: Literal["lax"] = "lax"
+
+    FRONTEND_ORIGIN: str = "http://localhost:5173"
+
+    JWT_PRIVATE_KEY_PATH: Path = Path(
+        "secrets/jwt/private.pem"
     )
 
     DATABASE_URL: str

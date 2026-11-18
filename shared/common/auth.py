@@ -2,6 +2,7 @@
 import os
 from dataclasses import dataclass
 from uuid import UUID
+from pathlib import Path
 
 import jwt
 from fastapi import Depends, HTTPException, status
@@ -31,12 +32,17 @@ def unauthorized_error() -> HTTPException:
 def verify_access_token(token: str) -> CurrentUser:
     public_key = os.getenv("JWT_PUBLIC_KEY")
 
-    if not public_key:
-        raise RuntimeError(
-            "JWT_PUBLIC_KEY environment variable is not configured"
-        )
+    if public_key:
+        public_key = public_key.replace("\\n", "\n")
+    else:
+        public_key_path = os.getenv("JWT_PUBLIC_KEY_PATH")
 
-    public_key = public_key.replace("\\n", "\n")
+        if not public_key_path:
+            raise RuntimeError(
+                "JWT_PUBLIC_KEY or JWT_PUBLIC_KEY_PATH must be configured"
+            )
+
+        public_key = Path(public_key_path).read_text(encoding="utf-8")
 
     try:
         payload = jwt.decode(
