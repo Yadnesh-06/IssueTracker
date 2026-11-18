@@ -56,25 +56,27 @@ test:
     AUTH_DB_PASSWORD: ci_test_password
     AUTH_DB_HOST: postgres
     AUTH_DB_PORT: "5432"
+    AUTH_DB_NAME: auth_db
 
   before_script:
     - python -m pip install --upgrade pip
 
-    # Generate temporary RSA keys for US-006 login tests
-    - apt-get update && apt-get install -y --no-install-recommends openssl
+    # Generate temporary RSA keys for authentication tests
+    - apt-get update && apt-get install -y --no-install-recommends openssl && rm -rf /var/lib/apt/lists/*
     - mkdir -p secrets/jwt
     - openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:4096 -out secrets/jwt/private.pem
     - openssl pkey -in secrets/jwt/private.pem -pubout -out secrets/jwt/public.pem
     - chmod 600 secrets/jwt/private.pem
+    - chmod 644 secrets/jwt/public.pem
 
-    # Install all application dependencies
+    # Install shared dependencies
     - python -m pip install -r shared/common/requirements.txt
     - python -m pip install -e .
 
     # Install test dependencies
     - python -m pip install pytest==9.2.0 httpx2
 
-    # Install service dependencies
+    # Install all service dependencies
     - |
       for service_dir in services/*-service; do
         if [ -f "$service_dir/requirements.txt" ]; then
@@ -82,16 +84,8 @@ test:
         fi
       done
 
-    # Check dependencies before running tests
+    # Verify dependency compatibility
     - python -m pip check
-
-    # Generate ephemeral RSA keys required by JWT tests
-    - apt-get update && apt-get install -y --no-install-recommends openssl && rm -rf /var/lib/apt/lists/*
-    - mkdir -p secrets/jwt
-    - openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:4096 -out secrets/jwt/private.pem
-    - openssl pkey -in secrets/jwt/private.pem -pubout -out secrets/jwt/public.pem
-    - chmod 600 secrets/jwt/private.pem
-    - chmod 644 secrets/jwt/public.pem
 
   script:
     - |
@@ -132,9 +126,19 @@ build:
 
         echo "Building $service_name with BuildKit"
 
+        # Use repository-root context for services that
+        # COPY shared files or other repository directories.
+        build_context="$service_dir"
+
+        case "$service_name" in
+          auth-service)
+            build_context="."
+            ;;
+        esac
+
         buildctl-daemonless.sh build \
           --frontend dockerfile.v0 \
-          --local context="$service_dir" \
+          --local context="$build_context" \
           --local dockerfile="$service_dir" \
           --output type=oci,dest="$service_dir/$service_name.oci.tar"
       done
