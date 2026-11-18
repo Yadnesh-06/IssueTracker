@@ -10,10 +10,7 @@ from app.core.security import (
     verify_password,
 )
 from app.models.user import User, UserStatus
-from app.schemas.auth_schema import (
-    LoginRequest,
-    TokenResponse,
-)
+from app.schemas.auth_schema import LoginRequest, TokenResponse
 
 
 class InvalidCredentialsError(Exception):
@@ -30,7 +27,6 @@ class UserNotActiveError(Exception):
 
 def login_user(db: Session, data: LoginRequest) -> TokenResponse:
     """Authenticate a user and issue JWT tokens."""
-
     user = db.scalar(
         select(User).where(
             func.lower(User.username) == data.username.lower()
@@ -58,7 +54,6 @@ def refresh_access_token(
     refresh_token: str,
 ) -> TokenResponse:
     """Issue a new access token only for an active user."""
-
     try:
         user_id = decode_refresh_token(refresh_token)
     except (jwt.InvalidTokenError, ValueError, KeyError) as exc:

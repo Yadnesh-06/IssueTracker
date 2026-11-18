@@ -63,3 +63,32 @@ class UserProfileUpdateRequest(BaseModel):
             raise ValueError("Display name cannot be empty")
 
         return value
+
+
+class UserSearchResult(BaseModel):
+    id: uuid.UUID
+    username: str
+    display_name: str | None
+
+
+class UserSearchResponse(BaseModel):
+    users: list[UserSearchResult]
+
+
+class UserBatchRequest(BaseModel):
+    user_ids: list[uuid.UUID] = Field(
+        min_length=1,
+        max_length=100,
+    )
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class UserBatchResult(BaseModel):
+    id: uuid.UUID
+    username: str | None = None
+    display_name: str | None = None
+
+
+class UserBatchResponse(BaseModel):
+    users: list[UserBatchResult]

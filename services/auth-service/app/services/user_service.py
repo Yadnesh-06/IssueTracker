@@ -3,7 +3,7 @@ from datetime import UTC, datetime
 from uuid import UUID
 
 from common.events import build_event
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -11,8 +11,11 @@ from app.core.security import hash_password
 from app.models.outbox import OutboxEvent
 from app.models.user import User, UserStatus
 from app.schemas.user import (
+    UserBatchRequest,
+    UserBatchResult,
     UserProfileUpdateRequest,
     UserRegisterRequest,
+    UserSearchResult,
 )
 
 
@@ -255,3 +258,93 @@ def delete_user_account(
     except Exception:
         db.rollback()
         raise
+
+def search_users(
+    db: Session,
+    query: str,
+    limit: int = 10,
+) -> list[UserSearchResult]:
+    """Search active users by username or display-name prefix."""
+
+    normalized_query = query.strip().lower()
+
+    if len(normalized_query) < 2:
+        return []
+
+    escaped_query = (
+        normalized_query
+        .replace("\\", "\\\\")
+        .replace("%", "\\%")
+        .replace("_", "\\_")
+    )
+
+    search_pattern = f"{escaped_query}%"
+
+    users = db.scalars(
+        select(User)
+        .where(
+            User.status == UserStatus.ACTIVE,
+            or_(
+                func.lower(User.username).like(
+                    search_pattern,
+                    escape="\\",
+                ),
+                User.display_name.ilike(
+                    search_pattern,
+                    escape="\\",
+                ),
+            ),
+        )
+        .order_by(func.lower(User.username))
+        .limit(limit)
+    ).all()
+
+    return [
+        UserSearchResult(
+            id=user.id,
+            username=user.username,
+            display_name=user.display_name,
+        )
+        for user in users
+    ]
+
+
+
+def get_users_by_ids(
+    db: Session,
+    data: UserBatchRequest,
+) -> list[UserBatchResult]:
+    """Retrieve multiple users while masking inactive accounts."""
+
+    unique_ids = list(dict.fromkeys(data.user_ids))
+
+    users = db.scalars(
+        select(User).where(User.id.in_(unique_ids))
+    ).all()
+
+    users_by_id = {user.id: user for user in users}
+
+    results = []
+
+    for user_id in unique_ids:
+        user = users_by_id.get(user_id)
+
+        if user is None:
+            continue
+
+        if user.status == UserStatus.ACTIVE:
+            results.append(
+                UserBatchResult(
+                    id=user.id,
+                    username=user.username,
+                )
+            )
+        else:
+            results.append(
+                UserBatchResult(
+                    id=user.id,
+                    display_name="Deleted/Disabled user",
+                )
+            )
+
+    return results
