@@ -1,3 +1,4 @@
+import logging
 import uuid
 from datetime import UTC, datetime
 from uuid import UUID
@@ -17,7 +18,13 @@ from app.schemas.user import (
     UserRegisterRequest,
     UserSearchResult,
 )
+from app.services.storage_service import (
+    StorageOperationError,
+    delete_profile_picture,
+    upload_profile_picture,
+)
 
+logger = logging.getLogger(__name__)
 
 class UserNotFoundError(Exception):
     pass
@@ -158,6 +165,7 @@ def get_user_profile(db: Session, user_id: UUID) -> User:
     return user
 
 
+
 def update_user_profile(
     db: Session,
     user_id: UUID,
@@ -176,11 +184,24 @@ def update_user_profile(
     if user.status != UserStatus.ACTIVE:
         raise UserNotActiveError()
 
-    if user.display_name == data.display_name:
-        return user
-
     try:
-        user.display_name = data.display_name
+        changed = False
+
+        # Update only fields explicitly supplied in the PATCH request.
+        for field in ("display_name", "bio", "job_title"):
+            if field not in data.model_fields_set:
+                continue
+
+            new_value = getattr(data, field)
+
+            if getattr(user, field) != new_value:
+                setattr(user, field, new_value)
+                changed = True
+
+        # Do not create an event for a no-op update.
+        if not changed:
+            return user
+
         db.flush()
 
         event = build_event(
@@ -189,7 +210,10 @@ def update_user_profile(
                 "user_id": str(user.id),
                 "username": user.username,
                 "display_name": user.display_name,
+                "bio": user.bio,
+                "job_title": user.job_title,
                 "status": user.status.value,
+                "profile_picture_key": user.profile_picture_key,
             },
             request_id=request_id,
         )
@@ -209,6 +233,166 @@ def update_user_profile(
     except Exception:
         db.rollback()
         raise
+
+
+def upload_user_profile_picture(
+    db: Session,
+    user_id: UUID,
+    object_key: str,
+    file_content: bytes,
+    content_type: str,
+    request_id: str | None = None,
+) -> User:
+    """Upload a profile picture and update the user and outbox atomically."""
+
+    user = db.scalar(
+        select(User)
+        .where(User.id == user_id)
+        .with_for_update()
+    )
+
+    if user is None:
+        raise UserNotFoundError()
+
+    if user.status != UserStatus.ACTIVE:
+        raise UserNotActiveError()
+
+    old_object_key = user.profile_picture_key
+
+    uploaded = False
+    committed = False
+
+    try:
+        upload_profile_picture(
+            object_key,
+            file_content,
+            content_type,
+        )
+        uploaded = True
+
+        user.profile_picture_key = object_key
+        db.flush()
+
+        event = build_event(
+            type="user.updated",
+            payload={
+                "user_id": str(user.id),
+                "username": user.username,
+                "display_name": user.display_name,
+                "bio": user.bio,
+                "job_title": user.job_title,
+                "profile_picture_key": user.profile_picture_key,
+                "status": user.status.value,
+            },
+            request_id=request_id,
+        )
+
+        outbox_event = OutboxEvent(
+            event_id=event.event_id,
+            type=event.type,
+            payload=event.model_dump(mode="json"),
+        )
+
+        db.add(outbox_event)
+        db.commit()
+        committed = True
+        db.refresh(user)
+
+    except Exception:
+        db.rollback()
+
+        if uploaded and not committed:
+            try:
+                delete_profile_picture(object_key)
+            except StorageOperationError:
+                logger.exception(
+                    "Failed to clean up newly uploaded profile picture: %s",
+                    object_key,
+                )
+
+        raise
+
+    # Delete the previous image only after the database commit succeeds.
+    if old_object_key and old_object_key != object_key:
+        try:
+            delete_profile_picture(old_object_key)
+        except StorageOperationError:
+            logger.exception(
+                "Failed to delete previous profile picture: %s",
+                old_object_key,
+            )
+
+    return user
+
+
+def delete_user_profile_picture(
+    db: Session,
+    user_id: UUID,
+    request_id: str | None = None,
+) -> User:
+    """Remove the user's profile picture and create an outbox event."""
+
+    user = db.scalar(
+        select(User)
+        .where(User.id == user_id)
+        .with_for_update()
+    )
+
+    if user is None:
+        raise UserNotFoundError()
+
+    if user.status != UserStatus.ACTIVE:
+        raise UserNotActiveError()
+
+    old_object_key = user.profile_picture_key
+
+    # Deleting an already absent picture is a no-op.
+    if old_object_key is None:
+        return user
+
+    try:
+        user.profile_picture_key = None
+        db.flush()
+
+        event = build_event(
+            type="user.updated",
+            payload={
+                "user_id": str(user.id),
+                "username": user.username,
+                "display_name": user.display_name,
+                "bio": user.bio,
+                "job_title": user.job_title,
+                "profile_picture_key": None,
+                "status": user.status.value,
+            },
+            request_id=request_id,
+        )
+
+        outbox_event = OutboxEvent(
+            event_id=event.event_id,
+            type=event.type,
+            payload=event.model_dump(mode="json"),
+        )
+
+        db.add(outbox_event)
+        db.commit()
+        db.refresh(user)
+
+    except Exception:
+        db.rollback()
+        raise
+
+    # The database update is already committed. A failed S3 deletion
+    # must not make the API report that the database operation failed.
+    try:
+        delete_profile_picture(old_object_key)
+    except StorageOperationError:
+        logger.exception(
+            "Failed to delete removed profile picture from S3: %s",
+            old_object_key,
+        )
+
+    return user
 
 
 

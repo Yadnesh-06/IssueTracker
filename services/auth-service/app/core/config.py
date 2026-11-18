@@ -12,6 +12,11 @@ class Settings(BaseSettings):
     APP_ENV: str = "development"
     DEBUG: bool = False
 
+    # AWS S3 configuration
+    S3_BUCKET_NAME: str | None = None
+    S3_REGION: str = "ap-southeast-2"
+    S3_PRESIGNED_URL_EXPIRE_SECONDS: int = 900
+
     JWT_ALGORITHM: Literal["RS256"] = "RS256"
 
     JWT_ACCESS_TOKEN_EXPIRE_MINUTES: int = 15
