@@ -54,14 +54,20 @@ test:
     POSTGRES_USER: auth_user
     POSTGRES_PASSWORD: ci_test_password
     AUTH_DB_PASSWORD: ci_test_password
+    ISSUE_DB_PASSWORD: ci_issue_test_password
     AUTH_DB_HOST: postgres
     AUTH_DB_PORT: "5432"
+    ISSUE_DB_HOST: postgres
+    ISSUE_DB_PORT: "5432"
+    ISSUE_DB_NAME: issue_db
+    ISSUE_DB_USER: issue_user
+    ISSUE_DATABASE_URL: postgresql://issue_user:ci_issue_test_password@postgres:5432/issue_db
 
   before_script:
     - python -m pip install --upgrade pip
 
     # Generate temporary RSA keys for US-006 login tests
-    - apt-get update && apt-get install -y --no-install-recommends openssl
+    - apt-get update && apt-get install -y --no-install-recommends openssl postgresql-client
     - mkdir -p secrets/jwt
     - openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:4096 -out secrets/jwt/private.pem
     - openssl pkey -in secrets/jwt/private.pem -pubout -out secrets/jwt/public.pem
@@ -98,7 +104,24 @@ test:
       cd services/auth-service
       python -m alembic upgrade head
       cd ../..
-      python -m pytest -v services/ shared/
+
+      PGPASSWORD=ci_test_password psql -h postgres -U auth_user -d auth_db -c "CREATE USER issue_user WITH PASSWORD 'ci_issue_test_password';"
+      PGPASSWORD=ci_test_password psql -h postgres -U auth_user -d auth_db -c "CREATE DATABASE issue_db OWNER issue_user;"
+
+      echo "Running Auth Service tests..."
+      PYTHONPATH=services/auth-service:shared python -m pytest -v services/auth-service/tests
+
+      echo "Running Issue Service migrations..."
+      cd services/issue-service
+      export DATABASE_URL="$ISSUE_DATABASE_URL"
+      python -m alembic upgrade head
+      cd ../..
+
+      echo "Running Issue Service tests..."
+      PYTHONPATH=services/issue-service:shared python -m pytest -v services/issue-service/tests
+
+      echo "Running shared common tests..."
+      PYTHONPATH=shared python -m pytest -v shared/common/tests
 
 # -------------------------
 # Stage 3: Build
