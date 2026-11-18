@@ -1,12 +1,13 @@
 import { createBrowserRouter, Navigate } from 'react-router-dom'
 
 import {
-  LoginPlaceholder,
-  RegisterPlaceholder,
   ProjectsPlaceholder,
 } from './components/PlaceholderPages'
 
 import { ProtectedRoute } from './auth/ProtectedRoute'
+import { LoginPage } from './features/auth/LoginPage'
+import { RegisterPage } from './features/auth/RegisterPage'
+import { ForgotPasswordPage } from './features/auth/ForgotPasswordPage'
 
 export const router = createBrowserRouter([
   {
@@ -15,11 +16,11 @@ export const router = createBrowserRouter([
   },
   {
     path: '/login',
-    element: <LoginPlaceholder />,
+    element: <LoginPage />,
   },
   {
     path: '/register',
-    element: <RegisterPlaceholder />,
+    element: <RegisterPage />,
   },
   {
     element: <ProtectedRoute />,
@@ -33,5 +34,10 @@ export const router = createBrowserRouter([
   {
     path: '*',
     element: <Navigate to="/" replace />,
+  },
+
+  {
+    path: '/forgot-password',
+    element: <ForgotPasswordPage />,
   },
 ])
