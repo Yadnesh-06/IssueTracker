@@ -14,7 +14,7 @@ export interface User {
 }
 
 export interface LoginCredentials {
-  username: string
+  emailt: string
   password: string
 }
 

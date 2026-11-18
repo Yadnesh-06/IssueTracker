@@ -11,12 +11,13 @@ from sqlalchemy import select
 def test_login_issues_valid_rs256_tokens(client):
     username = f"user_{uuid.uuid4().hex[:12]}"
     password = "Password123"
+    email = f"{username}@example.com"
 
     registration = client.post(
         "/api/auth/register",
         json={
             "username": username,
-            "email": f"{username}@example.com",
+            "email": email,
             "password": password,
         },
     )
@@ -28,7 +29,7 @@ def test_login_issues_valid_rs256_tokens(client):
     response = client.post(
         "/api/auth/login",
         json={
-            "username": username,
+            "email": email,
             "password": password,
         },
     )
@@ -100,7 +101,7 @@ def test_login_rejects_invalid_credentials(client):
     response = client.post(
         "/api/auth/login",
         json={
-            "username": "nonexistent_user",
+            "email": "nonexistent@example.com",
             "password": "WrongPassword123",
         },
     )
@@ -112,12 +113,13 @@ def test_login_rejects_invalid_credentials(client):
 
 def test_login_rejects_incorrect_password(client):
     username = f"user_{uuid.uuid4().hex[:12]}"
+    email = f"{username}@example.com"
 
     registration = client.post(
         "/api/auth/register",
         json={
             "username": username,
-            "email": f"{username}@example.com",
+            "email": email,
             "password": "CorrectPassword123",
         },
     )
@@ -127,20 +129,13 @@ def test_login_rejects_incorrect_password(client):
     response = client.post(
         "/api/auth/login",
         json={
-            "username": username,
+            "email": email,
             "password": "IncorrectPassword123",
         },
     )
 
     assert response.status_code == 401
     assert response.json()["detail"]["code"] == "INVALID_CREDENTIALS"
-
-
-pytest.mark.parametrize(
-    "user_status",
-    [UserStatus.DISABLED, UserStatus.DELETED],
-)
-
 
 @pytest.mark.parametrize(
     "user_status",
@@ -152,12 +147,13 @@ def test_inactive_user_cannot_login(
     user_status,
 ):
     username = f"user_{uuid.uuid4().hex[:12]}"
+    email = f"{username}@example.com"
 
     registration = client.post(
         "/api/auth/register",
         json={
             "username": username,
-            "email": f"{username}@example.com",
+            "email": email,
             "password": "Password123",
         },
     )
@@ -174,10 +170,51 @@ def test_inactive_user_cannot_login(
     response = client.post(
         "/api/auth/login",
         json={
-            "username": username,
+            "email": email,
             "password": "Password123",
         },
     )
 
     assert response.status_code == 401
     assert response.json()["detail"]["code"] == "INVALID_CREDENTIALS"
+
+
+def test_login_email_is_case_insensitive(client):
+    username = f"user_{uuid.uuid4().hex[:12]}"
+    email = f"{username}@example.com"
+    password = "Password123"
+
+    registration = client.post(
+        "/api/auth/register",
+        json={
+            "username": username,
+            "email": email,
+            "password": password,
+        },
+    )
+
+    assert registration.status_code == 201
+
+    response = client.post(
+        "/api/auth/login",
+        json={
+            "email": email.upper(),
+            "password": password,
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["access_token"]
+    assert "refresh_token" in response.cookies
+
+
+def test_login_rejects_username_instead_of_email(client):
+    response = client.post(
+        "/api/auth/login",
+        json={
+            "username": "some_user",
+            "password": "Password123",
+        },
+    )
+
+    assert response.status_code == 422

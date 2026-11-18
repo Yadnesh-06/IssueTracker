@@ -21,7 +21,7 @@ def login_user(db: Session, data: LoginRequest) -> TokenPair:
     """Authenticate a user and issue JWT tokens."""
 
     user = db.scalar(
-        select(User).where(func.lower(User.username) == data.username.lower())
+        select(User).where(func.lower(User.email) == str(data.email).lower())
     )
 
     if user is None:

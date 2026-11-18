@@ -18,15 +18,16 @@ REFRESH_URL = "/api/auth/refresh"
 
 
 def register_and_login(client):
-    """Register a user and log in using cookie-based authentication."""
+    """Register a user and log in using email-based authentication."""
     username = f"user_{uuid.uuid4().hex[:12]}"
+    email = f"{username}@example.com"
     password = "Password123"
 
     registration = client.post(
         "/api/auth/register",
         json={
             "username": username,
-            "email": f"{username}@example.com",
+            "email": email,
             "password": password,
         },
     )
@@ -36,7 +37,7 @@ def register_and_login(client):
     login = client.post(
         "/api/auth/login",
         json={
-            "username": username,
+            "email": email,
             "password": password,
         },
     )
@@ -49,7 +50,6 @@ def register_and_login(client):
         **login.json(),
         "refresh_token": login.cookies[COOKIE_NAME],
     }
-
 
 def set_refresh_cookie(client, token):
     """Replace existing cookies with the refresh token being tested."""
