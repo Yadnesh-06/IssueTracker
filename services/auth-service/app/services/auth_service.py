@@ -1,36 +1,33 @@
-import jwt
+from datetime import UTC, datetime
+
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.security import (
     DUMMY_HASH,
+    InvalidRefreshTokenError,
     create_access_token,
     create_refresh_token,
-    decode_refresh_token,
     verify_password,
+    verify_refresh_token,
 )
 from app.models.user import User, UserStatus
-from app.schemas.auth_schema import LoginRequest, TokenResponse
+from app.schemas.auth_schema import LoginRequest, TokenPair
+from app.services.refresh_session_service import (
+    create_refresh_session,
+    get_active_refresh_session,
+)
 
 
 class InvalidCredentialsError(Exception):
-    pass
+    """Raised when login credentials are invalid."""
 
 
-class InvalidRefreshTokenError(Exception):
-    pass
+def login_user(db: Session, data: LoginRequest) -> TokenPair:
+    """Authenticate an active user and persist their refresh session."""
 
-
-class UserNotActiveError(Exception):
-    pass
-
-
-def login_user(db: Session, data: LoginRequest) -> TokenResponse:
-    """Authenticate a user and issue JWT tokens."""
     user = db.scalar(
-        select(User).where(
-            func.lower(User.username) == data.username.lower()
-        )
+        select(User).where(func.lower(User.email) == str(data.email).lower())
     )
 
     if user is None:
@@ -40,31 +37,93 @@ def login_user(db: Session, data: LoginRequest) -> TokenResponse:
     if not verify_password(data.password, user.password_hash):
         raise InvalidCredentialsError()
 
+    # Disabled and soft-deleted users cannot log in.
     if user.status != UserStatus.ACTIVE:
         raise InvalidCredentialsError()
 
-    return TokenResponse(
-        access_token=create_access_token(user.id),
-        refresh_token=create_refresh_token(user.id),
+    access_token = create_access_token(
+        user_id=user.id,
+        username=user.username,
     )
 
+    refresh_token = create_refresh_token(
+        user_id=user.id,
+        username=user.username,
+    )
 
-def refresh_access_token(
-    db: Session,
-    refresh_token: str,
-) -> TokenResponse:
-    """Issue a new access token only for an active user."""
     try:
-        user_id = decode_refresh_token(refresh_token)
-    except (jwt.InvalidTokenError, ValueError, KeyError) as exc:
-        raise InvalidRefreshTokenError() from exc
+        create_refresh_session(
+            db,
+            user_id=user.id,
+            token=refresh_token,
+        )
 
-    user = db.scalar(select(User).where(User.id == user_id))
+        db.commit()
 
-    if user is None or user.status != UserStatus.ACTIVE:
-        raise UserNotActiveError()
+    except Exception:
+        db.rollback()
+        raise
 
-    return TokenResponse(
-        access_token=create_access_token(user.id),
+    return TokenPair(
+        access_token=access_token,
         refresh_token=refresh_token,
     )
+
+
+def refresh_users_session(
+    db: Session,
+    refresh_token: str,
+) -> TokenPair:
+    """Atomically rotate a single-use refresh token."""
+
+    user_id = verify_refresh_token(refresh_token)
+
+    try:
+        # Lock the existing refresh-session record.
+        old_session = get_active_refresh_session(
+            db,
+            token=refresh_token,
+        )
+
+        # The database session must belong to the JWT user.
+        if old_session.user_id != user_id:
+            raise InvalidRefreshTokenError()
+
+        user = db.scalar(select(User).where(User.id == user_id))
+
+        # Disabled and soft-deleted users cannot refresh tokens.
+        if user is None or user.status != UserStatus.ACTIVE:
+            raise InvalidRefreshTokenError()
+
+        access_token = create_access_token(
+            user_id=user.id,
+            username=user.username,
+        )
+
+        new_refresh_token = create_refresh_token(
+            user_id=user.id,
+            username=user.username,
+        )
+
+        # Create the replacement refresh session.
+        new_session = create_refresh_session(
+            db,
+            user_id=user.id,
+            token=new_refresh_token,
+        )
+
+        # Consume the previous refresh token.
+        old_session.used_at = datetime.now(UTC)
+        old_session.replaced_by_id = new_session.id
+
+        # Commit both changes atomically.
+        db.commit()
+
+        return TokenPair(
+            access_token=access_token,
+            refresh_token=new_refresh_token,
+        )
+
+    except Exception:
+        db.rollback()
+        raise

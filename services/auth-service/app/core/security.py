@@ -1,6 +1,6 @@
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import jwt
 from argon2 import PasswordHasher
@@ -9,6 +9,7 @@ from argon2.exceptions import (
     VerificationError,
     VerifyMismatchError,
 )
+from cryptography.hazmat.primitives import serialization
 
 from app.core.config import get_settings
 
@@ -38,9 +39,7 @@ def load_private_key() -> bytes:
 
 @lru_cache
 def load_public_key() -> bytes:
-    """Derive the RSA public key from the private signing key."""
-    from cryptography.hazmat.primitives import serialization
-
+    """Derive the RSA public key from the private key."""
     private_key = serialization.load_pem_private_key(
         load_private_key(),
         password=None,
@@ -53,18 +52,20 @@ def load_public_key() -> bytes:
 
 def create_token(
     user_id: UUID,
+    username: str,
     token_type: str,
     expires_delta: timedelta,
 ) -> str:
-    """Create an RS256-signed JWT."""
-    now = datetime.now(UTC)
+    """Create an RS256-signed JWT with the required claims."""
     settings = get_settings()
+    now = datetime.now(UTC)
 
     payload = {
         "sub": str(user_id),
-        "token_type": token_type,
+        "username": username,
         "iat": now,
         "exp": now + expires_delta,
+        "type": token_type,
     }
 
     return jwt.encode(
@@ -74,37 +75,76 @@ def create_token(
     )
 
 
-def create_access_token(user_id: UUID) -> str:
-    """Create an access token valid for 15 minutes."""
+def create_access_token(user_id: UUID, username: str) -> str:
+    """Create a short-lived access token."""
     settings = get_settings()
+
     return create_token(
-        user_id,
-        "access",
-        timedelta(minutes=settings.JWT_ACCESS_TOKEN_EXPIRE_MINUTES),
+        user_id=user_id,
+        username=username,
+        token_type="access",
+        expires_delta=timedelta(minutes=settings.JWT_ACCESS_TOKEN_EXPIRE_MINUTES),
     )
 
 
-def create_refresh_token(user_id: UUID) -> str:
-    """Create a refresh token valid for 7 days."""
+def create_refresh_token(user_id: UUID, username: str) -> str:
+    """Create a uniquely identifiable refresh JWT."""
     settings = get_settings()
-    return create_token(
-        user_id,
-        "refresh",
-        timedelta(days=settings.JWT_REFRESH_TOKEN_EXPIRE_DAYS),
+    now = datetime.now(UTC)
+
+    payload = {
+        "sub": str(user_id),
+        "username": username,
+        "iat": now,
+        "exp": now + timedelta(days=settings.JWT_REFRESH_TOKEN_EXPIRE_DAYS),
+        "type": "refresh",
+        "jti": str(uuid4()),
+    }
+
+    return jwt.encode(
+        payload,
+        load_private_key(),
+        algorithm=settings.JWT_ALGORITHM,
     )
 
 
-def decode_refresh_token(token: str) -> UUID:
-    """Validate a refresh token and return its user ID."""
+class InvalidRefreshTokenError(Exception):
+    """Raised when a refresh token is invalid or expired."""
+
+
+def verify_refresh_token(token: str) -> UUID:
+    """Verify refresh JWT signature, expiry, type and required claims."""
     settings = get_settings()
 
-    payload = jwt.decode(
-        token,
-        load_public_key(),
-        algorithms=[settings.JWT_ALGORITHM],
-    )
+    try:
+        payload = jwt.decode(
+            token,
+            load_public_key(),
+            algorithms=[settings.JWT_ALGORITHM],
+            leeway=30,
+            options={
+                "require": [
+                    "sub",
+                    "username",
+                    "iat",
+                    "exp",
+                    "type",
+                    "jti",
+                ],
+            },
+        )
 
-    if payload.get("token_type") != "refresh":
-        raise jwt.InvalidTokenError("Invalid token type")
+        if payload["type"] != "refresh":
+            raise InvalidRefreshTokenError()
 
-    return UUID(payload["sub"])
+        username = payload["username"]
+
+        if not isinstance(username, str) or not username.strip():
+            raise InvalidRefreshTokenError()
+
+        UUID(payload["jti"])
+
+        return UUID(payload["sub"])
+
+    except (jwt.PyJWTError, ValueError, TypeError, KeyError) as exc:
+        raise InvalidRefreshTokenError() from exc
