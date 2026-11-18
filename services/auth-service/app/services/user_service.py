@@ -211,6 +211,53 @@ def update_user_profile(
         raise
 
 
+def delete_user_account(
+    db: Session,
+    user_id: UUID,
+    request_id: str | None = None,
+) -> None:
+    """Soft-delete an account and create its outbox event atomically."""
+
+    user = db.scalar(
+        select(User)
+        .where(User.id == user_id)
+        .with_for_update()
+    )
+
+    if user is None:
+        raise UserNotFoundError()
+
+    if user.status != UserStatus.ACTIVE:
+        raise UserNotActiveError()
+
+    try:
+        user.status = UserStatus.DELETED
+        user.deleted_at = datetime.now(UTC)
+        user.email = None
+        user.display_name = None
+        user.username = f"deleted-{user.id}"
+
+        db.flush()
+
+        event = build_event(
+            type="user.deleted",
+            payload={"user_id": str(user.id)},
+            request_id=request_id,
+        )
+
+        db.add(
+            OutboxEvent(
+                event_id=event.event_id,
+                type=event.type,
+                payload=event.model_dump(mode="json"),
+            )
+        )
+
+        db.commit()
+
+    except Exception:
+        db.rollback()
+        raise
 
 def search_users(
     db: Session,

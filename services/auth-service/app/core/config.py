@@ -2,29 +2,38 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+ROOT_DIR = Path(__file__).resolve().parents[4]
 
 
 class Settings(BaseSettings):
-    """Application configuration loaded from environment variables."""
-
     APP_NAME: str = "IssueTracker Auth Service"
     APP_ENV: str = "development"
     DEBUG: bool = False
 
     JWT_ALGORITHM: Literal["RS256"] = "RS256"
-
     JWT_ACCESS_TOKEN_EXPIRE_MINUTES: int = 15
     JWT_REFRESH_TOKEN_EXPIRE_DAYS: int = 7
 
     JWT_PRIVATE_KEY_PATH: Path = (
-        Path(__file__).resolve().parents[4] / "secrets" / "jwt" / "private.pem"
+        ROOT_DIR / "secrets" / "jwt" / "private.pem"
     )
 
-    DATABASE_URL: str
+    AUTH_DB_PASSWORD: str = Field(...)
+    AUTH_DB_HOST: str = "127.0.0.1"
+    AUTH_DB_PORT: int = 5433
+
+    @property
+    def DATABASE_URL(self) -> str:
+        return (
+            f"postgresql+psycopg://auth_user:{self.AUTH_DB_PASSWORD}"
+            f"@{self.AUTH_DB_HOST}:{self.AUTH_DB_PORT}/auth_db"
+        )
 
     model_config = SettingsConfigDict(
-        env_file=".env",
+        env_file=ROOT_DIR / ".env",
         env_file_encoding="utf-8",
         case_sensitive=False,
         extra="ignore",
