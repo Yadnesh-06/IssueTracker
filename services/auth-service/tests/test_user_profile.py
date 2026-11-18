@@ -1,4 +1,3 @@
-
 import uuid
 from datetime import UTC, datetime, timedelta
 
@@ -7,12 +6,13 @@ import pytest
 from app.core.config import get_settings
 from app.core.security import (
     create_refresh_token,
-    decode_refresh_token,
     load_private_key,
+    verify_refresh_token,
 )
 from app.main import app
 from app.models.outbox import OutboxEvent
 from app.models.user import User, UserStatus
+from app.services.refresh_session_service import create_refresh_session
 from common.auth import CurrentUser, get_current_user
 from sqlalchemy import func, select
 
@@ -42,14 +42,13 @@ def authenticate_client(client, user):
 
 
 def outbox_count(db_session):
-    return db_session.scalar(
-        select(func.count()).select_from(OutboxEvent)
-    )
+    return db_session.scalar(select(func.count()).select_from(OutboxEvent))
 
 
 # --------------------------------------------------
 # Retrieve profile
 # --------------------------------------------------
+
 
 def test_get_own_profile(client, db_session):
     user = create_user(db_session)
@@ -94,6 +93,7 @@ def test_get_profile_for_missing_user_returns_404(client):
 # Update profile
 # --------------------------------------------------
 
+
 def test_update_own_display_name(client, db_session):
     user = create_user(db_session)
     authenticate_client(client, user)
@@ -112,9 +112,7 @@ def test_update_own_display_name(client, db_session):
     assert updated_user.display_name == "Updated Name"
 
     event = db_session.scalar(
-        select(OutboxEvent).where(
-            OutboxEvent.type == "user.updated"
-        )
+        select(OutboxEvent).where(OutboxEvent.type == "user.updated")
     )
 
     assert event is not None
@@ -202,6 +200,7 @@ def test_unchanged_display_name_does_not_create_event(
 # Account status restrictions
 # --------------------------------------------------
 
+
 @pytest.mark.parametrize(
     "account_status",
     [
@@ -254,6 +253,7 @@ def test_inactive_user_cannot_update_profile(
 # Soft-delete account (US-009 AC1–AC5)
 # --------------------------------------------------
 
+
 def test_delete_own_account(client, db_session):
     user = create_user(db_session)
     user_id = user.id
@@ -292,9 +292,7 @@ def test_delete_own_account(client, db_session):
 
     # AC5: user.deleted event is stored in the transactional outbox.
     event = db_session.scalar(
-        select(OutboxEvent).where(
-            OutboxEvent.type == "user.deleted"
-        )
+        select(OutboxEvent).where(OutboxEvent.type == "user.deleted")
     )
 
     assert event is not None
@@ -356,24 +354,40 @@ def test_inactive_user_cannot_delete_account(
 # Refresh token restrictions (US-009 AC6)
 # --------------------------------------------------
 
+
 def test_active_user_can_refresh_access_token(client, db_session):
     user = create_user(db_session)
-    refresh_token = create_refresh_token(user.id)
 
-    response = client.post(
-        "/api/auth/refresh",
-        json={"refresh_token": refresh_token},
+    refresh_token = create_refresh_token(
+        user_id=user.id,
+        username=user.username,
     )
+
+    create_refresh_session(
+        db_session,
+        user_id=user.id,
+        token=refresh_token,
+    )
+    db_session.commit()
+
+    client.cookies.set(
+        "refresh_token",
+        refresh_token,
+        path="/api/auth",
+    )
+
+    response = client.post("/api/auth/refresh")
 
     assert response.status_code == 200
 
     data = response.json()
-
     assert data["access_token"]
-    assert data["refresh_token"] == refresh_token
     assert data["token_type"] == "bearer"
+    assert "refresh_token" not in data
 
-    assert decode_refresh_token(data["refresh_token"]) == user.id
+    new_refresh_token = response.cookies["refresh_token"]
+    assert new_refresh_token != refresh_token
+    assert verify_refresh_token(new_refresh_token) == user.id
 
 
 @pytest.mark.parametrize(
@@ -389,25 +403,42 @@ def test_inactive_user_cannot_refresh_token(
     account_status,
 ):
     user = create_user(db_session, status=account_status)
-    refresh_token = create_refresh_token(user.id)
 
-    response = client.post(
-        "/api/auth/refresh",
-        json={"refresh_token": refresh_token},
+    refresh_token = create_refresh_token(
+        user_id=user.id,
+        username=user.username,
     )
 
-    assert response.status_code == 403
-    assert response.json()["detail"]["code"] == "ACCOUNT_NOT_ACTIVE"
+    create_refresh_session(
+        db_session,
+        user_id=user.id,
+        token=refresh_token,
+    )
+    db_session.commit()
+
+    client.cookies.set(
+        "refresh_token",
+        refresh_token,
+        path="/api/auth",
+    )
+
+    response = client.post("/api/auth/refresh")
+
+    assert response.status_code == 401
+    assert response.json()["detail"]["code"] == "INVALID_TOKEN"
 
 
 def test_invalid_refresh_token_is_rejected(client):
-    response = client.post(
-        "/api/auth/refresh",
-        json={"refresh_token": "invalid-token"},
+    client.cookies.set(
+        "refresh_token",
+        "invalid-token",
+        path="/api/auth",
     )
 
+    response = client.post("/api/auth/refresh")
+
     assert response.status_code == 401
-    assert response.json()["detail"]["code"] == "INVALID_REFRESH_TOKEN"
+    assert response.json()["detail"]["code"] == "INVALID_TOKEN"
 
 
 def test_expired_refresh_token_is_rejected(client, db_session):
@@ -418,7 +449,9 @@ def test_expired_refresh_token_is_rejected(client, db_session):
     expired_token = jwt.encode(
         {
             "sub": str(user.id),
-            "token_type": "refresh",
+            "username": user.username,
+            "type": "refresh",
+            "jti": str(uuid.uuid4()),
             "iat": now - timedelta(days=2),
             "exp": now - timedelta(days=1),
         },
@@ -426,13 +459,16 @@ def test_expired_refresh_token_is_rejected(client, db_session):
         algorithm=settings.JWT_ALGORITHM,
     )
 
-    response = client.post(
-        "/api/auth/refresh",
-        json={"refresh_token": expired_token},
+    client.cookies.set(
+        "refresh_token",
+        expired_token,
+        path="/api/auth",
     )
 
+    response = client.post("/api/auth/refresh")
+
     assert response.status_code == 401
-    assert response.json()["detail"]["code"] == "INVALID_REFRESH_TOKEN"
+    assert response.json()["detail"]["code"] == "INVALID_TOKEN"
 
 
 def test_delete_account_rolls_back_when_outbox_insert_fails(
@@ -444,6 +480,7 @@ def test_delete_account_rolls_back_when_outbox_insert_fails(
     user = create_user(db_session)
     user_id = user.id
     db_session.commit()
+    initial_outbox_count = outbox_count(db_session)
 
     original_add = db_session.add
 
@@ -465,4 +502,4 @@ def test_delete_account_rolls_back_when_outbox_insert_fails(
     assert unchanged_user.email is not None
     assert unchanged_user.display_name == "Original Name"
     assert unchanged_user.username != f"deleted-{user_id}"
-    assert outbox_count(db_session) == 0
+    assert outbox_count(db_session) == initial_outbox_count

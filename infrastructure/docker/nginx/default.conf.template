@@ -23,6 +23,18 @@ server {
     listen 80;
     server_name _;
 
+    # CORS for the React frontend
+    add_header Access-Control-Allow-Origin "${CORS_ALLOWED_ORIGIN}" always;
+    add_header Access-Control-Allow-Credentials "true" always;
+    add_header Access-Control-Allow-Methods "GET, POST, PUT, PATCH, DELETE, OPTIONS" always;
+    add_header Access-Control-Allow-Headers "Authorization, Content-Type, X-Request-ID" always;
+    add_header Vary "Origin" always;
+
+    # Handle browser preflight requests
+    if ($request_method = OPTIONS) {
+        return 204;
+    }
+
     client_max_body_size 1m;
     proxy_read_timeout 15s;
 
