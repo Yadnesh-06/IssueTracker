@@ -49,17 +49,78 @@ class UserResponse(BaseModel):
 
     model_config = ConfigDict(from_attributes=True)
 
+class UserProfileResponse(UserResponse):
+    bio: str | None = None
+    job_title: str | None = None
+    profile_picture_url: str | None = None
+
+
 class UserProfileUpdateRequest(BaseModel):
-    display_name: str = Field(min_length=1, max_length=100)
+    display_name: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=100,
+    )
+    bio: str | None = Field(
+        default=None,
+        max_length=500,
+    )
+    job_title: str | None = Field(
+        default=None,
+        max_length=100,
+    )
 
     model_config = ConfigDict(extra="forbid")
 
     @field_validator("display_name")
     @classmethod
-    def normalize_display_name(cls, value: str) -> str:
+    def normalize_display_name(cls, value: str | None) -> str | None:
+        if value is None:
+            raise ValueError("Display name cannot be null")
+
         value = value.strip()
 
         if not value:
             raise ValueError("Display name cannot be empty")
 
         return value
+
+    @field_validator("bio", "job_title")
+    @classmethod
+    def normalize_optional_text(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+
+        value = value.strip()
+
+        return value or None
+
+
+
+class UserSearchResult(BaseModel):
+    id: uuid.UUID
+    username: str
+    display_name: str | None
+
+
+class UserSearchResponse(BaseModel):
+    users: list[UserSearchResult]
+
+
+class UserBatchRequest(BaseModel):
+    user_ids: list[uuid.UUID] = Field(
+        min_length=1,
+        max_length=100,
+    )
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class UserBatchResult(BaseModel):
+    id: uuid.UUID
+    username: str | None = None
+    display_name: str | None = None
+
+
+class UserBatchResponse(BaseModel):
+    users: list[UserBatchResult]

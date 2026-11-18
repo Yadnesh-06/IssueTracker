@@ -9,11 +9,11 @@ from argon2.exceptions import (
     VerificationError,
     VerifyMismatchError,
 )
+from cryptography.hazmat.primitives import serialization
 
 from app.core.config import get_settings
 
 password_hasher = PasswordHasher()
-
 DUMMY_HASH = password_hasher.hash("dummy-password-not-used-for-login")
 
 
@@ -39,16 +39,25 @@ def load_private_key() -> bytes:
 
 @lru_cache
 def load_public_key() -> bytes:
-    """Load the RSA public verification key."""
-    settings = get_settings()
-    public_key_path = settings.JWT_PRIVATE_KEY_PATH.parent / "public.pem"
-    return public_key_path.read_bytes()
+    """Derive the RSA public key from the private key."""
+    private_key = serialization.load_pem_private_key(
+        load_private_key(),
+        password=None,
+    )
+    return private_key.public_key().public_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PublicFormat.SubjectPublicKeyInfo,
+    )
 
 
 def create_token(
-    user_id: UUID, username: str, token_type: str, expires_delta: timedelta
+    user_id: UUID,
+    username: str,
+    token_type: str,
+    expires_delta: timedelta,
 ) -> str:
-    """Create an RS256-signed JWT with the agreed claims."""
+    """Create an RS256-signed JWT with the required claims."""
+    settings = get_settings()
     now = datetime.now(UTC)
 
     payload = {
@@ -58,8 +67,6 @@ def create_token(
         "exp": now + expires_delta,
         "type": token_type,
     }
-
-    settings = get_settings()
 
     return jwt.encode(
         payload,
@@ -107,13 +114,24 @@ class InvalidRefreshTokenError(Exception):
 
 def verify_refresh_token(token: str) -> UUID:
     """Verify refresh JWT signature, expiry, type and required claims."""
+    settings = get_settings()
+
     try:
         payload = jwt.decode(
             token,
             load_public_key(),
-            algorithms=["RS256"],
+            algorithms=[settings.JWT_ALGORITHM],
             leeway=30,
-            options={"require": ["sub", "username", "iat", "exp", "type", "jti"]},
+            options={
+                "require": [
+                    "sub",
+                    "username",
+                    "iat",
+                    "exp",
+                    "type",
+                    "jti",
+                ],
+            },
         )
 
         if payload["type"] != "refresh":

@@ -24,7 +24,7 @@ class InvalidCredentialsError(Exception):
 
 
 def login_user(db: Session, data: LoginRequest) -> TokenPair:
-    """Authenticate a user and persist their refresh session."""
+    """Authenticate an active user and persist their refresh session."""
 
     user = db.scalar(
         select(User).where(func.lower(User.email) == str(data.email).lower())
@@ -37,6 +37,7 @@ def login_user(db: Session, data: LoginRequest) -> TokenPair:
     if not verify_password(data.password, user.password_hash):
         raise InvalidCredentialsError()
 
+    # Disabled and soft-deleted users cannot log in.
     if user.status != UserStatus.ACTIVE:
         raise InvalidCredentialsError()
 
@@ -78,22 +79,22 @@ def refresh_users_session(
     user_id = verify_refresh_token(refresh_token)
 
     try:
-        # Lock the existing token record.
+        # Lock the existing refresh-session record.
         old_session = get_active_refresh_session(
             db,
             token=refresh_token,
         )
 
-        # Ensure the database session belongs to the JWT user.
+        # The database session must belong to the JWT user.
         if old_session.user_id != user_id:
             raise InvalidRefreshTokenError()
 
         user = db.scalar(select(User).where(User.id == user_id))
 
+        # Disabled and soft-deleted users cannot refresh tokens.
         if user is None or user.status != UserStatus.ACTIVE:
             raise InvalidRefreshTokenError()
 
-        # Generate a replacement token pair.
         access_token = create_access_token(
             user_id=user.id,
             username=user.username,
@@ -104,18 +105,18 @@ def refresh_users_session(
             username=user.username,
         )
 
-        # Create the replacement session in this transaction.
+        # Create the replacement refresh session.
         new_session = create_refresh_session(
             db,
             user_id=user.id,
             token=new_refresh_token,
         )
 
-        # Consume the previous token.
+        # Consume the previous refresh token.
         old_session.used_at = datetime.now(UTC)
         old_session.replaced_by_id = new_session.id
 
-        # Commit both operations together.
+        # Commit both changes atomically.
         db.commit()
 
         return TokenPair(

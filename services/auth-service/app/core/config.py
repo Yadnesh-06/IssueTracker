@@ -2,18 +2,23 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+ROOT_DIR = Path(__file__).resolve().parents[4]
 
 
 class Settings(BaseSettings):
-    """Application configuration loaded from environment variables."""
-
     APP_NAME: str = "IssueTracker Auth Service"
     APP_ENV: str = "development"
     DEBUG: bool = False
 
-    JWT_ALGORITHM: Literal["RS256"] = "RS256"
+    # AWS S3 configuration
+    S3_BUCKET_NAME: str | None = None
+    S3_REGION: str = "ap-southeast-2"
+    S3_PRESIGNED_URL_EXPIRE_SECONDS: int = 900
 
+    JWT_ALGORITHM: Literal["RS256"] = "RS256"
     JWT_ACCESS_TOKEN_EXPIRE_MINUTES: int = 15
     JWT_REFRESH_TOKEN_EXPIRE_DAYS: int = 7
 
@@ -23,14 +28,22 @@ class Settings(BaseSettings):
 
     FRONTEND_ORIGIN: str = "http://localhost:5173"
 
-    JWT_PRIVATE_KEY_PATH: Path = Path(
-        "secrets/jwt/private.pem"
-    )
+    JWT_PRIVATE_KEY_PATH: Path = ROOT_DIR / "secrets" / "jwt" / "private.pem"
 
-    DATABASE_URL: str
+    AUTH_DB_PASSWORD: str = Field(...)
+    AUTH_DB_HOST: str = "127.0.0.1"
+    AUTH_DB_PORT: int = 5433
+    AUTH_DB_NAME: str = "auth_db"
+
+    @property
+    def DATABASE_URL(self) -> str:
+        return (
+            f"postgresql+psycopg://auth_user:{self.AUTH_DB_PASSWORD}"
+            f"@{self.AUTH_DB_HOST}:{self.AUTH_DB_PORT}/{self.AUTH_DB_NAME}"
+        )
 
     model_config = SettingsConfigDict(
-        env_file=Path(__file__).resolve().parents[2] / ".env",
+        env_file=ROOT_DIR / ".env",
         env_file_encoding="utf-8",
         case_sensitive=False,
         extra="ignore",
