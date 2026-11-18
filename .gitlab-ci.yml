@@ -131,7 +131,7 @@ build:
         build_context="$service_dir"
 
         case "$service_name" in
-          auth-service|issue-service)
+          auth-service)
             build_context="."
             ;;
         esac
