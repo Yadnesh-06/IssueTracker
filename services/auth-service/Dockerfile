@@ -1,21 +1,25 @@
 FROM python:3.12-slim
 
+COPY --from=ghcr.io/astral-sh/uv:0.13.9 /uv /uvx /bin/
+
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    PIP_NO_CACHE_DIR=1 \
-    PYTHONPATH=/app/shared
+    UV_COMPILE_BYTECODE=1 \
+    UV_LINK_MODE=copy \
+    UV_PROJECT_ENVIRONMENT=/opt/venv \
+    PATH="/opt/venv/bin:$PATH"
 
 WORKDIR /app
 
-COPY services/auth-service/requirements.txt ./requirements.txt
+COPY pyproject.toml uv.lock ./
+COPY shared ./shared
 
-RUN pip install --no-cache-dir -r requirements.txt
+RUN uv sync --frozen --no-dev --group auth
 
 COPY services/auth-service/app ./app
-COPY shared/common ./shared/common
 
-RUN useradd --create-home appuser \
-    && chown -R appuser:appuser /app
+RUN useradd --create-home appuser && \
+    chown -R appuser:appuser /app /opt/venv
 
 USER appuser
 

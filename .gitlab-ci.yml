@@ -1,4 +1,3 @@
-
 stages:
   - lint
   - test
@@ -17,12 +16,14 @@ workflow:
     - when: never
 
 variables:
-  PIP_CACHE_DIR: "$CI_PROJECT_DIR/.cache/pip"
+  UV_VERSION: "0.13.9"
+  UV_CACHE_DIR: "$CI_PROJECT_DIR/.cache/uv"
+  UV_LINK_MODE: "copy"
 
 cache:
   key: "$CI_COMMIT_REF_SLUG"
   paths:
-    - .cache/pip/
+    - .cache/uv/
 
 # -------------------------
 # Stage 1: Lint
@@ -32,11 +33,14 @@ lint:
   image: python:3.13-slim
 
   before_script:
-    - python -m pip install --upgrade pip
-    - pip install ruff
+    - apt-get update && apt-get install -y --no-install-recommends curl ca-certificates
+    - curl -LsSf https://astral.sh/uv/install.sh | env UV_VERSION="$UV_VERSION" sh
+    - export PATH="$HOME/.local/bin:$PATH"
+    - uv --version
+    - uv sync --frozen --only-group dev
 
   script:
-    - ruff check services/ shared/
+    - uv run --frozen --no-sync ruff check services/ shared/
 
 # -------------------------
 # Stage 2: Test
@@ -56,43 +60,31 @@ test:
     AUTH_DB_PASSWORD: ci_test_password
     AUTH_DB_HOST: postgres
     AUTH_DB_PORT: "5432"
-    AUTH_DB_NAME: auth_db
 
   before_script:
-    - python -m pip install --upgrade pip
+    # Install system dependencies and uv
+    - apt-get update && apt-get install -y --no-install-recommends curl ca-certificates openssl && rm -rf /var/lib/apt/lists/*
+    - curl -LsSf https://astral.sh/uv/install.sh | env UV_VERSION="$UV_VERSION" sh
+    - export PATH="$HOME/.local/bin:$PATH"
+    - uv --version
 
-    # Generate temporary RSA keys for authentication tests
-    - apt-get update && apt-get install -y --no-install-recommends openssl && rm -rf /var/lib/apt/lists/*
+    # Generate temporary RSA keys for JWT tests
     - mkdir -p secrets/jwt
     - openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:4096 -out secrets/jwt/private.pem
     - openssl pkey -in secrets/jwt/private.pem -pubout -out secrets/jwt/public.pem
     - chmod 600 secrets/jwt/private.pem
     - chmod 644 secrets/jwt/public.pem
 
-    # Install shared dependencies
-    - python -m pip install -r shared/common/requirements.txt
-    - python -m pip install -e .
-
-    # Install test dependencies
-    - python -m pip install pytest==9.2.0 httpx2
-
-    # Install all service dependencies
-    - |
-      for service_dir in services/*-service; do
-        if [ -f "$service_dir/requirements.txt" ]; then
-          python -m pip install -r "$service_dir/requirements.txt"
-        fi
-      done
-
-    # Verify dependency compatibility
-    - python -m pip check
+    # Install all application and test dependencies from uv.lock
+    - uv sync --frozen --all-groups
 
   script:
-    - |
-      cd services/auth-service
-      python -m alembic upgrade head
-      cd ../..
-      python -m pytest -v services/ shared/
+    # Run database migrations
+    - cd services/auth-service && uv run --frozen --no-sync alembic upgrade head
+    - cd ../..
+
+    # Run all tests
+    - uv run --frozen --no-sync python -m pytest -v services/ shared/
 
 # -------------------------
 # Stage 3: Build
@@ -126,20 +118,11 @@ build:
 
         echo "Building $service_name with BuildKit"
 
-        # Use repository-root context for services that
-        # COPY shared files or other repository directories.
-        build_context="$service_dir"
-
-        case "$service_name" in
-          auth-service)
-            build_context="."
-            ;;
-        esac
-
         buildctl-daemonless.sh build \
           --frontend dockerfile.v0 \
-          --local context="$build_context" \
-          --local dockerfile="$service_dir" \
+          --local context=. \
+          --local dockerfile=. \
+          --opt filename="$dockerfile" \
           --output type=oci,dest="$service_dir/$service_name.oci.tar"
       done
 
