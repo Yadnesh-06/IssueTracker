@@ -444,6 +444,7 @@ def test_delete_account_rolls_back_when_outbox_insert_fails(
     user = create_user(db_session)
     user_id = user.id
     db_session.commit()
+    initial_outbox_count = outbox_count(db_session)
 
     original_add = db_session.add
 
@@ -465,4 +466,4 @@ def test_delete_account_rolls_back_when_outbox_insert_fails(
     assert unchanged_user.email is not None
     assert unchanged_user.display_name == "Original Name"
     assert unchanged_user.username != f"deleted-{user_id}"
-    assert outbox_count(db_session) == 0
+    assert outbox_count(db_session) == initial_outbox_count
