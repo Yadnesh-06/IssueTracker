@@ -132,11 +132,20 @@ build:
 
         echo "Building $service_name with BuildKit"
 
-        buildctl-daemonless.sh build \
-          --frontend dockerfile.v0 \
-          --local context="$service_dir" \
-          --local dockerfile="$service_dir" \
-          --output type=oci,dest="$service_dir/$service_name.oci.tar"
+        if [ "$service_name" = "issue-service" ]; then
+          buildctl-daemonless.sh build \
+            --frontend dockerfile.v0 \
+            --local context=. \
+            --local dockerfile=. \
+            --opt filename=services/issue-service/Dockerfile \
+            --output type=oci,dest="$service_dir/$service_name.oci.tar"
+        else
+          buildctl-daemonless.sh build \
+            --frontend dockerfile.v0 \
+            --local context="$service_dir" \
+            --local dockerfile="$service_dir" \
+            --output type=oci,dest="$service_dir/$service_name.oci.tar"
+        fi
       done
 
   artifacts:
