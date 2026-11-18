@@ -1,5 +1,3 @@
-
-import logging
 import uuid
 from datetime import UTC, datetime
 from uuid import UUID
@@ -19,13 +17,6 @@ from app.schemas.user import (
     UserRegisterRequest,
     UserSearchResult,
 )
-from app.services.storage_service import (
-    StorageOperationError,
-    delete_profile_picture,
-    upload_profile_picture,
-)
-
-logger = logging.getLogger(__name__)
 
 
 class UserNotFoundError(Exception):
@@ -34,7 +25,6 @@ class UserNotFoundError(Exception):
 
 class UserNotActiveError(Exception):
     pass
-
 
 class UserAlreadyExistsError(Exception):
     def __init__(self, code: str, message: str):
@@ -80,9 +70,11 @@ def register_user(db: Session, data: UserRegisterRequest) -> User:
     )
 
     try:
+        # Insert the user first so its generated UUID is available.
         db.add(user)
         db.flush()
 
+        # Generate the registration event.
         event_id = uuid.uuid4()
         occurred_at = datetime.now(UTC)
 
@@ -110,12 +102,14 @@ def register_user(db: Session, data: UserRegisterRequest) -> User:
 
         db.add(outbox_event)
 
+        # Both records are committed in the same transaction.
         db.commit()
         db.refresh(user)
 
     except IntegrityError:
         db.rollback()
 
+        # Handle concurrent duplicate registration requests.
         existing_username = db.scalar(
             select(User.id).where(
                 func.lower(User.username) == normalized_username
@@ -141,6 +135,7 @@ def register_user(db: Session, data: UserRegisterRequest) -> User:
         raise
 
     except Exception:
+        # Never leave a partially completed transaction.
         db.rollback()
         raise
 
@@ -181,22 +176,11 @@ def update_user_profile(
     if user.status != UserStatus.ACTIVE:
         raise UserNotActiveError()
 
+    if user.display_name == data.display_name:
+        return user
+
     try:
-        changed = False
-
-        for field in ("display_name", "bio", "job_title"):
-            if field not in data.model_fields_set:
-                continue
-
-            new_value = getattr(data, field)
-
-            if getattr(user, field) != new_value:
-                setattr(user, field, new_value)
-                changed = True
-
-        if not changed:
-            return user
-
+        user.display_name = data.display_name
         db.flush()
 
         event = build_event(
@@ -205,9 +189,6 @@ def update_user_profile(
                 "user_id": str(user.id),
                 "username": user.username,
                 "display_name": user.display_name,
-                "bio": user.bio,
-                "job_title": user.job_title,
-                "profile_picture_key": user.profile_picture_key,
                 "status": user.status.value,
             },
             request_id=request_id,
@@ -228,162 +209,6 @@ def update_user_profile(
     except Exception:
         db.rollback()
         raise
-
-
-def upload_user_profile_picture(
-    db: Session,
-    user_id: UUID,
-    object_key: str,
-    file_content: bytes,
-    content_type: str,
-    request_id: str | None = None,
-) -> User:
-    """Upload a profile picture and update the user and outbox atomically."""
-
-    user = db.scalar(
-        select(User)
-        .where(User.id == user_id)
-        .with_for_update()
-    )
-
-    if user is None:
-        raise UserNotFoundError()
-
-    if user.status != UserStatus.ACTIVE:
-        raise UserNotActiveError()
-
-    old_object_key = user.profile_picture_key
-
-    uploaded = False
-    committed = False
-
-    try:
-        upload_profile_picture(
-            object_key,
-            file_content,
-            content_type,
-        )
-        uploaded = True
-
-        user.profile_picture_key = object_key
-        db.flush()
-
-        event = build_event(
-            type="user.updated",
-            payload={
-                "user_id": str(user.id),
-                "username": user.username,
-                "display_name": user.display_name,
-                "bio": user.bio,
-                "job_title": user.job_title,
-                "profile_picture_key": user.profile_picture_key,
-                "status": user.status.value,
-            },
-            request_id=request_id,
-        )
-
-        outbox_event = OutboxEvent(
-            event_id=event.event_id,
-            type=event.type,
-            payload=event.model_dump(mode="json"),
-        )
-
-        db.add(outbox_event)
-        db.commit()
-        committed = True
-        db.refresh(user)
-
-    except Exception:
-        db.rollback()
-
-        if uploaded and not committed:
-            try:
-                delete_profile_picture(object_key)
-            except StorageOperationError:
-                logger.exception(
-                    "Failed to clean up newly uploaded profile picture: %s",
-                    object_key,
-                )
-
-        raise
-
-    if old_object_key and old_object_key != object_key:
-        try:
-            delete_profile_picture(old_object_key)
-        except StorageOperationError:
-            logger.exception(
-                "Failed to delete previous profile picture: %s",
-                old_object_key,
-            )
-
-    return user
-
-
-def delete_user_profile_picture(
-    db: Session,
-    user_id: UUID,
-    request_id: str | None = None,
-) -> User:
-    """Remove the user's profile picture and create an outbox event."""
-
-    user = db.scalar(
-        select(User)
-        .where(User.id == user_id)
-        .with_for_update()
-    )
-
-    if user is None:
-        raise UserNotFoundError()
-
-    if user.status != UserStatus.ACTIVE:
-        raise UserNotActiveError()
-
-    old_object_key = user.profile_picture_key
-
-    if old_object_key is None:
-        return user
-
-    try:
-        user.profile_picture_key = None
-        db.flush()
-
-        event = build_event(
-            type="user.updated",
-            payload={
-                "user_id": str(user.id),
-                "username": user.username,
-                "display_name": user.display_name,
-                "bio": user.bio,
-                "job_title": user.job_title,
-                "profile_picture_key": None,
-                "status": user.status.value,
-            },
-            request_id=request_id,
-        )
-
-        outbox_event = OutboxEvent(
-            event_id=event.event_id,
-            type=event.type,
-            payload=event.model_dump(mode="json"),
-        )
-
-        db.add(outbox_event)
-        db.commit()
-        db.refresh(user)
-
-    except Exception:
-        db.rollback()
-        raise
-
-    try:
-        delete_profile_picture(old_object_key)
-    except StorageOperationError:
-        logger.exception(
-            "Failed to delete removed profile picture from S3: %s",
-            old_object_key,
-        )
-
-    return user
 
 
 def delete_user_account(
@@ -434,7 +259,6 @@ def delete_user_account(
         db.rollback()
         raise
 
-
 def search_users(
     db: Session,
     query: str,
@@ -483,6 +307,7 @@ def search_users(
         )
         for user in users
     ]
+
 
 
 def get_users_by_ids(

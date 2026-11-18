@@ -20,9 +20,3 @@ __pycache__/
 secrets/
 *.pem
 *.key
-
-# Python package build metadata
-*.egg-info/
-
-# Configuration backups
-*.backup

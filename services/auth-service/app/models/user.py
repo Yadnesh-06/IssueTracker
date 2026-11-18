@@ -45,21 +45,6 @@ class User(Base):
         nullable=True,
     )
 
-    bio: Mapped[str | None] = mapped_column(
-        String(500),
-        nullable=True,
-    )
-
-    job_title: Mapped[str | None] = mapped_column(
-        String(100),
-        nullable=True,
-    )
-
-    profile_picture_key: Mapped[str | None] = mapped_column(
-        String(500),
-        nullable=True,
-    )
-
     password_hash: Mapped[str] = mapped_column(
         String(255),
         nullable=False,

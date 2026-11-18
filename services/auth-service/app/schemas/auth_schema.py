@@ -1,22 +1,14 @@
-from pydantic import BaseModel, EmailStr
+from pydantic import BaseModel
 
 
 class LoginRequest(BaseModel):
-    email: EmailStr
+    username: str
     password: str
 
 
-class TokenPair(BaseModel):
-    """Internal token pair returned by the authentication service."""
-
+class TokenResponse(BaseModel):
     access_token: str
     refresh_token: str
-
-
-class AccessTokenResponse(BaseModel):
-    """Public API response; refresh token is delivered in a cookie."""
-
-    access_token: str
     token_type: str = "bearer"
 
 
