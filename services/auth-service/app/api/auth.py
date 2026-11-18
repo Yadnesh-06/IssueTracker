@@ -1,7 +1,7 @@
 from typing import Annotated
 
-from fastapi.responses import JSONResponse
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Response, status
+from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
@@ -14,6 +14,7 @@ from app.services.auth_service import (
     login_user,
     refresh_users_session,
 )
+from app.services.refresh_session_service import revoke_refresh_session
 from app.services.user_service import (
     UserAlreadyExistsError,
     register_user,
@@ -48,8 +49,14 @@ def clear_refresh_cookie(response: Response) -> None:
     )
 
 
-@router.post("/register", response_model=UserResponse, status_code=status.HTTP_201_CREATED,)
-def register(data: UserRegisterRequest, db: Annotated[Session, Depends(get_db)]) -> UserResponse:
+@router.post(
+    "/register",
+    response_model=UserResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def register(
+    data: UserRegisterRequest, db: Annotated[Session, Depends(get_db)]
+) -> UserResponse:
     try:
         user = register_user(db, data)
         return UserResponse.model_validate(user)
@@ -64,8 +71,12 @@ def register(data: UserRegisterRequest, db: Annotated[Session, Depends(get_db)])
         ) from exc
 
 
-@router.post("/login", response_model=AccessTokenResponse, status_code=status.HTTP_200_OK)
-def login(data: LoginRequest, response: Response, db: Annotated[Session, Depends(get_db)]) -> AccessTokenResponse:
+@router.post(
+    "/login", response_model=AccessTokenResponse, status_code=status.HTTP_200_OK
+)
+def login(
+    data: LoginRequest, response: Response, db: Annotated[Session, Depends(get_db)]
+) -> AccessTokenResponse:
     try:
         tokens = login_user(db, data)
 
@@ -86,8 +97,9 @@ def login(data: LoginRequest, response: Response, db: Annotated[Session, Depends
         ) from exc
 
 
-
-@router.post("/refresh", response_model=AccessTokenResponse, status_code=status.HTTP_200_OK)
+@router.post(
+    "/refresh", response_model=AccessTokenResponse, status_code=status.HTTP_200_OK
+)
 def refresh(
     response: Response,
     db: Annotated[Session, Depends(get_db)],
@@ -128,6 +140,21 @@ def refresh(
 
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
-def logout(response: Response) -> None:
-    """Clear the browser's refresh session cookie."""
-    clear_refresh_cookie(response)
+def logout(
+    response: Response,
+    db: Annotated[Session, Depends(get_db)],
+    refresh_token: Annotated[
+        str | None,
+        Cookie(alias="refresh_token"),
+    ] = None,
+) -> None:
+    """Revoke the refresh session and clear its browser cookie."""
+
+    try:
+        if refresh_token:
+            revoke_refresh_session(
+                db,
+                token=refresh_token,
+            )
+    finally:
+        clear_refresh_cookie(response)

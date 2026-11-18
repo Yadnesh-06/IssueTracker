@@ -1,3 +1,5 @@
+from datetime import UTC, datetime
+
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -11,6 +13,10 @@ from app.core.security import (
 )
 from app.models.user import User, UserStatus
 from app.schemas.auth_schema import LoginRequest, TokenPair
+from app.services.refresh_session_service import (
+    create_refresh_session,
+    get_active_refresh_session,
+)
 
 
 class InvalidCredentialsError(Exception):
@@ -18,7 +24,7 @@ class InvalidCredentialsError(Exception):
 
 
 def login_user(db: Session, data: LoginRequest) -> TokenPair:
-    """Authenticate a user and issue JWT tokens."""
+    """Authenticate a user and persist their refresh session."""
 
     user = db.scalar(
         select(User).where(func.lower(User.email) == str(data.email).lower())
@@ -44,33 +50,79 @@ def login_user(db: Session, data: LoginRequest) -> TokenPair:
         username=user.username,
     )
 
+    try:
+        create_refresh_session(
+            db,
+            user_id=user.id,
+            token=refresh_token,
+        )
+
+        db.commit()
+
+    except Exception:
+        db.rollback()
+        raise
+
     return TokenPair(
         access_token=access_token,
         refresh_token=refresh_token,
     )
 
 
-def refresh_users_session(db: Session, refresh_token: str) -> TokenPair:
-    """Issue a new token pair for a valid refresh session."""
+def refresh_users_session(
+    db: Session,
+    refresh_token: str,
+) -> TokenPair:
+    """Atomically rotate a single-use refresh token."""
 
     user_id = verify_refresh_token(refresh_token)
 
-    user = db.scalar(select(User).where(User.id == user_id))
+    try:
+        # Lock the existing token record.
+        old_session = get_active_refresh_session(
+            db,
+            token=refresh_token,
+        )
 
-    if user is None or user.status != UserStatus.ACTIVE:
-        raise InvalidRefreshTokenError()
+        # Ensure the database session belongs to the JWT user.
+        if old_session.user_id != user_id:
+            raise InvalidRefreshTokenError()
 
-    access_token = create_access_token(
-        user_id=user.id,
-        username=user.username,
-    )
+        user = db.scalar(select(User).where(User.id == user_id))
 
-    new_refresh_token = create_refresh_token(
-        user_id=user.id,
-        username=user.username,
-    )
+        if user is None or user.status != UserStatus.ACTIVE:
+            raise InvalidRefreshTokenError()
 
-    return TokenPair(
-        access_token=access_token,
-        refresh_token=new_refresh_token,
-    )
+        # Generate a replacement token pair.
+        access_token = create_access_token(
+            user_id=user.id,
+            username=user.username,
+        )
+
+        new_refresh_token = create_refresh_token(
+            user_id=user.id,
+            username=user.username,
+        )
+
+        # Create the replacement session in this transaction.
+        new_session = create_refresh_session(
+            db,
+            user_id=user.id,
+            token=new_refresh_token,
+        )
+
+        # Consume the previous token.
+        old_session.used_at = datetime.now(UTC)
+        old_session.replaced_by_id = new_session.id
+
+        # Commit both operations together.
+        db.commit()
+
+        return TokenPair(
+            access_token=access_token,
+            refresh_token=new_refresh_token,
+        )
+
+    except Exception:
+        db.rollback()
+        raise

@@ -1,6 +1,6 @@
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import jwt
 from argon2 import PasswordHasher
@@ -81,14 +81,23 @@ def create_access_token(user_id: UUID, username: str) -> str:
 
 
 def create_refresh_token(user_id: UUID, username: str) -> str:
-    """Create a longer-lived refresh token."""
+    """Create a uniquely identifiable refresh JWT."""
     settings = get_settings()
+    now = datetime.now(UTC)
 
-    return create_token(
-        user_id=user_id,
-        username=username,
-        token_type="refresh",
-        expires_delta=timedelta(days=settings.JWT_REFRESH_TOKEN_EXPIRE_DAYS),
+    payload = {
+        "sub": str(user_id),
+        "username": username,
+        "iat": now,
+        "exp": now + timedelta(days=settings.JWT_REFRESH_TOKEN_EXPIRE_DAYS),
+        "type": "refresh",
+        "jti": str(uuid4()),
+    }
+
+    return jwt.encode(
+        payload,
+        load_private_key(),
+        algorithm=settings.JWT_ALGORITHM,
     )
 
 
@@ -104,15 +113,7 @@ def verify_refresh_token(token: str) -> UUID:
             load_public_key(),
             algorithms=["RS256"],
             leeway=30,
-            options={
-                "require": [
-                    "sub",
-                    "username",
-                    "iat",
-                    "exp",
-                    "type",
-                ]
-            },
+            options={"require": ["sub", "username", "iat", "exp", "type", "jti"]},
         )
 
         if payload["type"] != "refresh":
@@ -122,6 +123,8 @@ def verify_refresh_token(token: str) -> UUID:
 
         if not isinstance(username, str) or not username.strip():
             raise InvalidRefreshTokenError()
+
+        UUID(payload["jti"])
 
         return UUID(payload["sub"])
 
