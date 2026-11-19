@@ -6,6 +6,10 @@ from common.logging import configure_logging
 from common.middleware import RequestIDMiddleware
 from fastapi import FastAPI, HTTPException
 
+
+from app.api.watcher_api import router as watchers_router
+
+
 logger = configure_logging("notification")
 
 app = FastAPI(
@@ -21,6 +25,9 @@ database_url = os.getenv("DATABASE_URL")
 engine = create_db_engine(database_url) if database_url else None
 
 register_exception_handlers(app, service_name="notification")
+
+
+app.include_router(watchers_router)
 
 app.add_middleware(
     RequestIDMiddleware,
