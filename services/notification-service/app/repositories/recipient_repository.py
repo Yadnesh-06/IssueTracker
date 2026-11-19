@@ -45,9 +45,12 @@ def upsert_recipient(
             "last_event_at": statement.excluded.last_event_at,
             "updated_at": func.now(),
         },
-        where=or_(
-            Recipient.last_event_at.is_(None),
-            Recipient.last_event_at < event_at,
+        where=(
+            (Recipient.status != "deleted")
+            & or_(
+                Recipient.last_event_at.is_(None),
+                Recipient.last_event_at < event_at,
+            )
         ),
     )
 

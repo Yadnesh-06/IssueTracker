@@ -9,6 +9,7 @@ from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
 from app.database import engine
+from app.services.recipient_event_handler import handle_recipient_event
 from app.services.watcher_event_handler import handle_watcher_event
 
 logging.basicConfig(
@@ -40,7 +41,14 @@ def process_message(channel, method, properties, body):
         )
         return
 
-    if event.type not in {"issue.created", "issue.updated"}:
+    issue_events = {"issue.created", "issue.updated"}
+    user_events = {
+        "user.registered",
+        "user.updated",
+        "user.deleted",
+    }
+
+    if event.type not in issue_events | user_events:
         channel.basic_ack(
             delivery_tag=method.delivery_tag,
         )
@@ -51,12 +59,16 @@ def process_message(channel, method, properties, body):
 
     try:
         with Session(engine) as session:
-            handle_watcher_event(session, event)
+            if event.type in issue_events:
+                handle_watcher_event(session, event)
+            else:
+                handle_recipient_event(session, event)
+
             session.commit()
 
-    except ValueError:
+    except (ValueError, KeyError, TypeError):
         logger.exception(
-            "Invalid watcher event: %s",
+            "Invalid notification event: %s",
             event.event_id,
         )
         channel.basic_reject(
@@ -67,7 +79,7 @@ def process_message(channel, method, properties, body):
 
     except Exception:
         logger.exception(
-            "Failed to process watcher event: %s",
+            "Failed to process notification event: %s",
             event.event_id,
         )
         channel.basic_nack(
@@ -82,7 +94,7 @@ def process_message(channel, method, properties, body):
     )
 
     logger.info(
-        "Processed watcher event: %s (%s)",
+        "Processed notification event: %s (%s)",
         event.type,
         event.event_id,
     )
