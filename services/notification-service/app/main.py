@@ -6,9 +6,7 @@ from common.logging import configure_logging
 from common.middleware import RequestIDMiddleware
 from fastapi import FastAPI, HTTPException
 
-
 from app.api.watcher_api import router as watchers_router
-
 
 logger = configure_logging("notification")
 
@@ -33,6 +31,7 @@ app.add_middleware(
     RequestIDMiddleware,
     service_name="notification",
 )
+
 
 @app.get("/health", tags=["Health"])
 def health_check():

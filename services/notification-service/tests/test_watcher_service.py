@@ -2,9 +2,6 @@ import os
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import create_engine, delete
-from sqlalchemy.orm import Session
-
 from app.models.watcher import Watcher
 from app.services.watcher_service import (
     is_user_watching,
@@ -12,6 +9,8 @@ from app.services.watcher_service import (
     unwatch_issue,
     watch_issue,
 )
+from sqlalchemy import create_engine, delete
+from sqlalchemy.orm import Session
 
 
 @pytest.fixture
@@ -32,11 +31,7 @@ def watcher_context():
     finally:
         # Remove only records belonging to this test.
         with Session(engine) as cleanup_session:
-            cleanup_session.execute(
-                delete(Watcher).where(
-                    Watcher.issue_id == issue_id
-                )
-            )
+            cleanup_session.execute(delete(Watcher).where(Watcher.issue_id == issue_id))
             cleanup_session.commit()
 
         engine.dispose()

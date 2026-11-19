@@ -1,4 +1,3 @@
-
 from uuid import UUID
 
 from sqlalchemy import delete, select
@@ -8,7 +7,7 @@ from sqlalchemy.orm import Session
 from app.models.watcher import Watcher
 
 
-def add_watcher(session: Session,issue_id: UUID, user_id: UUID) -> None:
+def add_watcher(session: Session, issue_id: UUID, user_id: UUID) -> None:
     """Add a watcher without creating duplicates."""
 
     statement = (
