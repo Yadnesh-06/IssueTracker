@@ -47,7 +47,9 @@ issue = [
     "psycopg[binary]>=3.2,<4.0",
     "uvicorn[standard]>=0.30,<1.0",
 ]
+
 notification = [
+    "alembic>=1.13,<2.0",
     "pika>=1.3,<2.0",
     "psycopg[binary]>=3.2,<4.0",
     "uvicorn[standard]>=0.30,<1.0",
