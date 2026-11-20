@@ -130,6 +130,20 @@ class IssueResponse(BaseModel):
     updated_at: datetime
 
 
+class IssueInternalLookup(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    project_id: UUID
+    key: str
+    title: str
+    type: IssueType
+    status: IssueStatus
+    priority: IssuePriority
+    assignee_id: UUID | None
+    parent_id: UUID | None
+
+
 class IssueListItem(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
