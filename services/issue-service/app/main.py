@@ -4,6 +4,7 @@ from common.logging import configure_logging
 from common.middleware import RequestIDMiddleware
 from fastapi import FastAPI, HTTPException
 
+from app.api.issues import router as issues_router
 from app.api.projects import router as projects_router
 from app.database import engine
 
@@ -25,6 +26,7 @@ app.add_middleware(
 )
 
 app.include_router(projects_router, prefix="/api")
+app.include_router(issues_router, prefix="/api")
 
 
 @app.get("/health", tags=["Health"])
