@@ -12,7 +12,7 @@ export function LoginPage() {
 )?.registered === true
   const { login } = useAuth()
 
-  const [email, setEmail] = useState('')
+  const [identifier, setIdentifier] = useState('')
   const [password, setPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
   const [isSubmitting, setIsSubmitting] = useState(false)
@@ -30,7 +30,7 @@ export function LoginPage() {
     setIsSubmitting(true)
 
     try {
-      await login({ email: email.trim(), password })
+      await login({ email: identifier.trim(), password })
       navigate(
         from && from.startsWith('/') && !from.startsWith('//')
           ? from
@@ -39,7 +39,7 @@ export function LoginPage() {
       )
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
-        setError('Incorrect email or password.')
+        setError('Incorrect email, username, or password.')
       } else {
         setError('Unable to sign in. Please try again.')
       }
@@ -72,19 +72,19 @@ export function LoginPage() {
       <form onSubmit={handleSubmit} className="space-y-5">
         <div>
           <label
-            htmlFor="login-email"
+            htmlFor="login-identifier"
             className="mb-2 block text-sm font-medium text-[#253047]"
           >
-            Email address
+            Email or username
           </label>
           <input
-            id="login-email"
-            type="email"
-            autoComplete="email"
+            id="login-identifier"
+            type="text"
+            autoComplete="username"
             required
-            value={email}
-            onChange={(event) => setEmail(event.target.value)}
-            placeholder="you@company.com"
+            value={identifier}
+            onChange={(event) => setIdentifier(event.target.value)}
+            placeholder="Enter your email or username"
             className="w-full rounded-lg border border-[#dce2ed] bg-white px-4 py-3 text-sm text-[#111827] outline-none transition placeholder:text-[#a3adbd] focus:border-[#6975ee] focus:ring-2 focus:ring-[#6975ee]/15"
           />
         </div>

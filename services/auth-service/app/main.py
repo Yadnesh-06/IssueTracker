@@ -1,3 +1,4 @@
+import os
 from urllib.parse import urlsplit
 
 from common.database import check_database_health
@@ -6,6 +7,7 @@ from common.logging import configure_logging
 from common.middleware import RequestIDMiddleware
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
@@ -13,6 +15,12 @@ from app.api.auth import router as auth_router
 from app.api.users import router as users_router
 from app.core.config import get_settings
 from app.database import engine
+
+# The local .env supplies JWT_PUBLIC_KEY, while common.auth reads directly
+# from the process environment. Bridge the configured value for local runs.
+settings = get_settings()
+if settings.JWT_PUBLIC_KEY and not os.environ.get("JWT_PUBLIC_KEY"):
+    os.environ["JWT_PUBLIC_KEY"] = settings.JWT_PUBLIC_KEY
 
 logger = configure_logging("auth")
 
@@ -24,7 +32,16 @@ app = FastAPI(
     openapi_url="/openapi.json",
 )
 
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[get_settings().FRONTEND_ORIGIN],
+    allow_credentials=True,
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "X-Request-ID"],
+)
+
 register_exception_handlers(app, service_name="auth")
+
 
 @app.exception_handler(StarletteHTTPException)
 async def auth_http_exception_handler(
@@ -36,6 +53,7 @@ async def auth_http_exception_handler(
         content={"detail": exc.detail},
         headers=exc.headers,
     )
+
 
 app.add_middleware(
     RequestIDMiddleware,
@@ -80,10 +98,7 @@ async def validate_auth_cookie_origin(request: Request, call_next):
         "/api/auth/logout",
     }
 
-    if (
-        request.method == "POST"
-        and request.url.path in protected_paths
-    ):
+    if request.method == "POST" and request.url.path in protected_paths:
         settings = get_settings()
         allowed_origin = settings.FRONTEND_ORIGIN.rstrip("/")
 
@@ -108,9 +123,7 @@ async def validate_auth_cookie_origin(request: Request, call_next):
         elif referer is not None:
             try:
                 parsed = urlsplit(referer)
-                referer_origin = (
-                    f"{parsed.scheme}://{parsed.netloc}"
-                )
+                referer_origin = f"{parsed.scheme}://{parsed.netloc}"
             except ValueError:
                 return reject_request()
 
@@ -122,8 +135,10 @@ async def validate_auth_cookie_origin(request: Request, call_next):
 
     return await call_next(request)
 
+
 app.include_router(auth_router)
 app.include_router(users_router)
+
 
 @app.get("/health", tags=["Health"])
 def health_check():
@@ -137,6 +152,6 @@ def health_check():
         )
 
     return {
-    "status": "healthy",
-    "db": "ok",
+        "status": "healthy",
+        "db": "ok",
     }

@@ -13,6 +13,24 @@ export interface User {
   created_at: string
 }
 
+export interface EmailVerificationStatus {
+  email_verified: boolean
+  verification_status: string
+}
+
+export interface MessageResponse {
+  message: string
+}
+
+export interface ForgotPasswordRequest {
+  email: string
+}
+
+export interface ResetPasswordRequest {
+  token: string
+  new_password: string
+}
+
 export interface LoginCredentials {
   email: string
   password: string
@@ -50,6 +68,35 @@ export async function register(
   data: RegisterData,
 ): Promise<User> {
   return apiFetch<User>('/api/auth/register', {
+    method: 'POST',
+    body: JSON.stringify(data),
+    skipAuth: true,
+    skipRefresh: true,
+  })
+}
+
+export async function getEmailVerificationStatus(): Promise<EmailVerificationStatus> {
+  return apiFetch<EmailVerificationStatus>(
+    '/api/auth/email-verification-status',
+  )
+}
+
+
+export async function forgotPassword(
+  data: ForgotPasswordRequest,
+): Promise<MessageResponse> {
+  return apiFetch<MessageResponse>('/api/auth/forgot-password', {
+    method: 'POST',
+    body: JSON.stringify(data),
+    skipAuth: true,
+    skipRefresh: true,
+  })
+}
+
+export async function resetPassword(
+  data: ResetPasswordRequest,
+): Promise<MessageResponse> {
+  return apiFetch<MessageResponse>('/api/auth/reset-password', {
     method: 'POST',
     body: JSON.stringify(data),
     skipAuth: true,

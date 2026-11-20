@@ -87,7 +87,7 @@ def register_exception_handlers(
         request: Request,
         exc: Exception,
     ):
-        logger.error("unhandled.exception")
+        logger.exception("unhandled.exception")
 
         return JSONResponse(
             status_code=500,

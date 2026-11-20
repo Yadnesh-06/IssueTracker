@@ -55,6 +55,7 @@ def create_token(
     username: str,
     token_type: str,
     expires_delta: timedelta,
+    token_version: int | None = None,
 ) -> str:
     """Create an RS256-signed JWT with the required claims."""
     settings = get_settings()
@@ -67,6 +68,9 @@ def create_token(
         "exp": now + expires_delta,
         "type": token_type,
     }
+
+    if token_version is not None:
+        payload["token_version"] = token_version
 
     return jwt.encode(
         payload,
@@ -87,8 +91,12 @@ def create_access_token(user_id: UUID, username: str) -> str:
     )
 
 
-def create_refresh_token(user_id: UUID, username: str) -> str:
-    """Create a uniquely identifiable refresh JWT."""
+def create_refresh_token(
+    user_id: UUID,
+    username: str,
+    token_version: int = 0,
+) -> str:
+    """Create a uniquely identifiable, versioned refresh JWT."""
     settings = get_settings()
     now = datetime.now(UTC)
 
@@ -99,6 +107,7 @@ def create_refresh_token(user_id: UUID, username: str) -> str:
         "exp": now + timedelta(days=settings.JWT_REFRESH_TOKEN_EXPIRE_DAYS),
         "type": "refresh",
         "jti": str(uuid4()),
+        "token_version": token_version,
     }
 
     return jwt.encode(
@@ -112,7 +121,7 @@ class InvalidRefreshTokenError(Exception):
     """Raised when a refresh token is invalid or expired."""
 
 
-def verify_refresh_token(token: str) -> UUID:
+def _decode_refresh_payload(token: str) -> dict:
     """Verify refresh JWT signature, expiry, type and required claims."""
     settings = get_settings()
 
@@ -138,13 +147,34 @@ def verify_refresh_token(token: str) -> UUID:
             raise InvalidRefreshTokenError()
 
         username = payload["username"]
-
         if not isinstance(username, str) or not username.strip():
             raise InvalidRefreshTokenError()
 
         UUID(payload["jti"])
-
-        return UUID(payload["sub"])
+        UUID(payload["sub"])
+        return payload
 
     except (jwt.PyJWTError, ValueError, TypeError, KeyError) as exc:
         raise InvalidRefreshTokenError() from exc
+
+
+def verify_refresh_token(token: str) -> UUID:
+    """Verify refresh JWT and return its user ID."""
+    payload = _decode_refresh_payload(token)
+    return UUID(payload["sub"])
+
+
+def decode_refresh_token(token: str) -> UUID:
+    """Validate a refresh token and return its user ID."""
+    return verify_refresh_token(token)
+
+
+def decode_refresh_token_version(token: str) -> int:
+    """Return the version embedded in a refresh token."""
+    payload = _decode_refresh_payload(token)
+    version = payload.get("token_version", 0)
+
+    if not isinstance(version, int) or isinstance(version, bool) or version < 0:
+        raise InvalidRefreshTokenError("Invalid token version")
+
+    return version

@@ -1,20 +1,31 @@
-
 import { useState, type SubmitEvent } from 'react'
 import { Link } from 'react-router-dom'
 
+import { forgotPassword } from '../../api/auth_frontend'
 import { AuthLayout } from './AuthLayout'
 
 export function ForgotPasswordPage() {
   const [email, setEmail] = useState('')
   const [isSubmitted, setIsSubmitted] = useState(false)
+  const [isSubmitting, setIsSubmitting] = useState(false)
+  const [error, setError] = useState('')
 
-  function handleSubmit(event: SubmitEvent<HTMLFormElement>) {
+  async function handleSubmit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault()
 
-    // Frontend-only for now.
-    // The password-reset API will be integrated once the
-    // backend team provides the endpoint contract.
-    setIsSubmitted(true)
+    if (isSubmitting) return
+
+    setError('')
+    setIsSubmitting(true)
+
+    try {
+      await forgotPassword({ email: email.trim() })
+      setIsSubmitted(true)
+    } catch {
+      setError('Unable to process your request. Please try again.')
+    } finally {
+      setIsSubmitting(false)
+    }
   }
 
   return (
@@ -37,17 +48,21 @@ export function ForgotPasswordPage() {
             className="rounded-lg border border-[#dce2ed] bg-[#f8f9ff] p-4"
           >
             <p className="text-sm font-semibold text-[#253047]">
-              Email address recorded
+              Check your email
             </p>
             <p className="mt-2 text-sm leading-6 text-[#798398]">
-              Password recovery is not yet connected to the server.
-              No reset email has been sent.
+              If an account exists with this email address,
+              you will receive a password reset link shortly.
             </p>
           </div>
 
           <button
             type="button"
-            onClick={() => setIsSubmitted(false)}
+            onClick={() => {
+              setIsSubmitted(false)
+              setEmail('')
+              setError('')
+            }}
             className="w-full rounded-lg bg-[#5965e9] px-4 py-3 text-sm font-semibold text-white transition hover:bg-[#4b56d4]"
           >
             Try another email
@@ -75,11 +90,21 @@ export function ForgotPasswordPage() {
             />
           </div>
 
+          {error && (
+            <p
+              role="alert"
+              className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700"
+            >
+              {error}
+            </p>
+          )}
+
           <button
             type="submit"
-            className="w-full rounded-lg bg-[#5965e9] px-4 py-3 text-sm font-semibold text-white transition hover:bg-[#4b56d4] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#5965e9]"
+            disabled={isSubmitting}
+            className="w-full rounded-lg bg-[#5965e9] px-4 py-3 text-sm font-semibold text-white transition hover:bg-[#4b56d4] disabled:cursor-not-allowed disabled:opacity-60"
           >
-            Continue
+            {isSubmitting ? 'Sending...' : 'Continue'}
           </button>
         </form>
       )}
