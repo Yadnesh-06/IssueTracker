@@ -151,7 +151,7 @@ def issue_list_data(db_session):
         number=1,
         key=f"{other_project.key}-1",
         type=IssueType.TASK,
-        title="Search in another project",
+        title="Search docs in another project",
         status=IssueStatus.TODO,
         priority=IssuePriority.MEDIUM,
         reporter_id=reporter_id,
@@ -356,6 +356,91 @@ def test_list_issues_combines_repeatable_filters_with_and(
     assert [item["id"] for item in data["items"]] == [
         str(issue_list_data["unassigned"].id)
     ]
+
+
+def test_list_issues_search_matches_title_typos_with_project_filters(
+    client,
+    issue_list_data,
+):
+    authenticate_client(client)
+    project = issue_list_data["project"]
+    response = client.get(
+        "/api/issues",
+        headers=auth_headers(),
+        params={
+            "project": str(project.id),
+            "status": "todo",
+            "q": "Serch docs",
+        },
+    )
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["total"] == 1
+    assert [item["id"] for item in data["items"]] == [
+        str(issue_list_data["unassigned"].id)
+    ]
+
+
+def test_list_issues_search_is_case_insensitive_and_ranked_by_similarity(
+    client,
+    issue_list_data,
+):
+    authenticate_client(client)
+
+    response = client.get(
+        "/api/issues",
+        headers=auth_headers(),
+        params={
+            "project": str(issue_list_data["project"].id),
+            "q": "sEaRcH",
+        },
+    )
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["total"] == 3
+    assert data["items"][0]["id"] == str(issue_list_data["unassigned"].id)
+
+
+def test_list_issues_search_with_short_query_uses_substring_match(
+    client,
+    issue_list_data,
+):
+    authenticate_client(client)
+
+    response = client.get(
+        "/api/issues",
+        headers=auth_headers(),
+        params={
+            "project": str(issue_list_data["project"].id),
+            "q": "s",
+        },
+    )
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["total"] == 3
+
+
+def test_list_issues_search_with_unrelated_title_returns_empty_page(
+    client,
+    issue_list_data,
+):
+    authenticate_client(client)
+
+    response = client.get(
+        "/api/issues",
+        headers=auth_headers(),
+        params={
+            "project": str(issue_list_data["project"].id),
+            "q": "quantum banana",
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["total"] == 0
+    assert response.json()["items"] == []
 
 
 def test_list_issues_filters_by_assignee_uuid(client, issue_list_data):
