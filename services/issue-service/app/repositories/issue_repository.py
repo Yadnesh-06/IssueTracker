@@ -1,7 +1,7 @@
 
 from uuid import UUID
 
-from sqlalchemy import func, select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import Session, aliased
 
 from app.models import (
@@ -89,7 +89,12 @@ def list_issues(
     if parent_id is not None:
         filters.append(Issue.parent_id == parent_id)
     if query is not None:
-        filters.append(Issue.title.ilike(f"%{query}%"))
+        filters.append(
+            or_(
+                Issue.title.ilike(f"%{query}%"),
+                Issue.title.bool_op("%")(query),
+            )
+        )
 
     total = db.scalar(select(func.count(Issue.id)).where(*filters)) or 0
     parent = aliased(Issue)
@@ -98,6 +103,11 @@ def list_issues(
         .outerjoin(parent, Issue.parent_id == parent.id)
         .where(*filters)
     )
+
+    if query is not None:
+        statement = statement.order_by(
+            func.similarity(Issue.title, query).desc()
+        )
 
     if order == "rank":
         statement = statement.order_by(Issue.rank, Issue.id)
