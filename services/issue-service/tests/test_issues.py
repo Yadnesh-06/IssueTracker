@@ -1,5 +1,5 @@
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -8,7 +8,7 @@ from uuid import uuid4
 import pytest
 from app.database import get_db
 from app.main import app
-from app.models import IssuePriority, IssueStatus, IssueType
+from app.models import Issue, IssuePriority, IssueStatus, IssueType, Project
 from app.services.auth_client import AuthServiceUnavailableError
 from app.services.issue_service import (
     InvalidAssigneeError,
@@ -74,6 +74,101 @@ def make_issue(reporter_id):
         parent_key=None,
         subtasks=[],
     )
+
+
+@pytest.fixture
+def issue_list_data(db_session):
+    def project_key():
+        suffix = "".join(
+            chr(ord("A") + int(char, 16))
+            for char in uuid4().hex[:6]
+        )
+        return f"P{suffix}"
+
+    project = Project(
+        key=project_key(),
+        name="Issue list project",
+        issue_counter=3,
+    )
+    other_project = Project(
+        key=project_key(),
+        name="Other issue list project",
+        issue_counter=1,
+    )
+    db_session.add_all([project, other_project])
+    db_session.flush()
+
+    reporter_id = uuid4()
+    assignee_id = uuid4()
+    created_at = datetime(2026, 1, 1, tzinfo=UTC)
+    parent = Issue(
+        project_id=project.id,
+        number=1,
+        key=f"{project.key}-1",
+        type=IssueType.TASK,
+        title="Parent Search task",
+        status=IssueStatus.TODO,
+        priority=IssuePriority.LOW,
+        reporter_id=reporter_id,
+        labels=["api"],
+        rank="a0",
+        created_at=created_at,
+    )
+    db_session.add(parent)
+    db_session.flush()
+
+    unassigned = Issue(
+        project_id=project.id,
+        number=2,
+        key=f"{project.key}-2",
+        type=IssueType.TASK,
+        title="Search docs",
+        status=IssueStatus.TODO,
+        priority=IssuePriority.MEDIUM,
+        reporter_id=reporter_id,
+        parent_id=parent.id,
+        labels=["api", "urgent"],
+        rank="a1",
+        created_at=created_at + timedelta(days=1),
+    )
+    assigned = Issue(
+        project_id=project.id,
+        number=3,
+        key=f"{project.key}-3",
+        type=IssueType.BUG,
+        title="Search failure",
+        status=IssueStatus.DONE,
+        priority=IssuePriority.HIGH,
+        reporter_id=reporter_id,
+        assignee_id=assignee_id,
+        parent_id=parent.id,
+        labels=["api"],
+        rank="a2",
+        created_at=created_at + timedelta(days=2),
+    )
+    other = Issue(
+        project_id=other_project.id,
+        number=1,
+        key=f"{other_project.key}-1",
+        type=IssueType.TASK,
+        title="Search in another project",
+        status=IssueStatus.TODO,
+        priority=IssuePriority.MEDIUM,
+        reporter_id=reporter_id,
+        labels=["api"],
+        rank="a0",
+        created_at=created_at + timedelta(days=3),
+    )
+    db_session.add_all([unassigned, assigned, other])
+    db_session.flush()
+
+    return {
+        "project": project,
+        "parent": parent,
+        "unassigned": unassigned,
+        "assigned": assigned,
+        "assignee_id": assignee_id,
+    }
 
 
 def test_create_issue_returns_201(client):
@@ -170,6 +265,149 @@ def test_get_issue_with_malformed_uuid_returns_422(stateless_client):
     )
 
     assert response.status_code == 422
+
+
+def test_list_issues_returns_snake_case_page_with_parent_key(
+    client,
+    issue_list_data,
+):
+    authenticate_client(client)
+    project = issue_list_data["project"]
+
+    response = client.get(
+        "/api/issues",
+        headers=auth_headers(),
+        params={
+            "project": str(project.id),
+            "order": "rank",
+            "limit": 1,
+            "offset": 1,
+        },
+    )
+
+    assert response.status_code == 200
+    data = response.json()
+    assert set(data) == {"items", "total", "limit", "offset"}
+    assert data["total"] == 3
+    assert data["limit"] == 1
+    assert data["offset"] == 1
+    assert len(data["items"]) == 1
+
+    item = data["items"][0]
+    assert item["id"] == str(issue_list_data["unassigned"].id)
+    assert item["parent_key"] == issue_list_data["parent"].key
+    assert "assignee_id" in item
+    assert "assigneeId" not in item
+    assert "sprint_id" not in item
+
+
+def test_list_issues_default_order_and_maximum_limit(
+    client,
+    issue_list_data,
+):
+    authenticate_client(client)
+    project = issue_list_data["project"]
+
+    response = client.get(
+        "/api/issues",
+        headers=auth_headers(),
+        params={"project": str(project.id), "limit": 100},
+    )
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["limit"] == 100
+    assert data["offset"] == 0
+    assert data["total"] == 3
+    assert [item["id"] for item in data["items"]] == [
+        str(issue_list_data["assigned"].id),
+        str(issue_list_data["unassigned"].id),
+        str(issue_list_data["parent"].id),
+    ]
+
+
+def test_list_issues_combines_repeatable_filters_with_and(
+    client,
+    issue_list_data,
+):
+    authenticate_client(client)
+    project = issue_list_data["project"]
+    parent = issue_list_data["parent"]
+    params = [
+        ("project", str(project.id)),
+        ("status", "todo"),
+        ("status", "done"),
+        ("priority", "medium"),
+        ("priority", "high"),
+        ("type", "task"),
+        ("type", "bug"),
+        ("assignee", "none"),
+        ("label", "api"),
+        ("parent", str(parent.id)),
+        ("q", "sEaRcH"),
+        ("order", "rank"),
+    ]
+
+    response = client.get(
+        "/api/issues",
+        headers=auth_headers(),
+        params=params,
+    )
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["total"] == 1
+    assert [item["id"] for item in data["items"]] == [
+        str(issue_list_data["unassigned"].id)
+    ]
+
+
+def test_list_issues_filters_by_assignee_uuid(client, issue_list_data):
+    authenticate_client(client)
+
+    response = client.get(
+        "/api/issues",
+        headers=auth_headers(),
+        params={"assignee": str(issue_list_data["assignee_id"])},
+    )
+
+    assert response.status_code == 200
+    assert [item["id"] for item in response.json()["items"]] == [
+        str(issue_list_data["assigned"].id)
+    ]
+
+
+def test_list_issues_without_authentication_returns_401(stateless_client):
+    response = stateless_client.get("/api/issues")
+
+    assert response.status_code == 401
+
+
+@pytest.mark.parametrize(
+    ("params", "expected_code"),
+    [
+        ({"limit": 101}, "VALIDATION_ERROR"),
+        ({"offset": -1}, "VALIDATION_ERROR"),
+        ({"assignee": "not-a-uuid"}, "INVALID_ASSIGNEE_FILTER"),
+        ({"sprint": "none"}, "SPRINT_FILTER_UNAVAILABLE"),
+        ({"status": "unknown"}, "VALIDATION_ERROR"),
+    ],
+)
+def test_list_issues_rejects_invalid_filters(
+    stateless_client,
+    params,
+    expected_code,
+):
+    authenticate_client(stateless_client)
+
+    response = stateless_client.get(
+        "/api/issues",
+        headers=auth_headers(),
+        params=params,
+    )
+
+    assert response.status_code == 422
+    assert response.json()["code"] == expected_code
 
 
 def test_patch_issue_returns_details_for_signed_in_user(stateless_client):
