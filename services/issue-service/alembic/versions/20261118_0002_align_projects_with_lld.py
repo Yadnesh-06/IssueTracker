@@ -29,6 +29,27 @@ def upgrade() -> None:
         existing_type=sa.String(length=10),
     )
 
+    # Check whether uppercasing existing keys would create duplicates.
+    duplicate_keys = (
+        op.get_bind()
+        .execute(
+            sa.text(
+                """
+            SELECT UPPER("key")
+            FROM projects
+            GROUP BY UPPER("key")
+            HAVING COUNT(*) > 1
+            """
+            )
+        )
+        .fetchall()
+    )
+
+    if duplicate_keys:
+        raise RuntimeError(
+            "Cannot normalize project keys: duplicate keys would be created."
+        )
+
     # Normalize existing keys to uppercase.
     op.execute('UPDATE projects SET "key" = UPPER("key")')
 

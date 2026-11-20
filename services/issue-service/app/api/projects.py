@@ -2,6 +2,7 @@ from typing import Annotated
 
 from common.auth import CurrentUser, get_current_user
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from psycopg.errors import UniqueViolation
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -40,13 +41,20 @@ def create_project(
         db.refresh(project)
     except IntegrityError as exc:
         db.rollback()
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail={
-                "code": "PROJECT_KEY_TAKEN",
-                "message": "A project with this key already exists.",
-            },
-        ) from exc
+
+        if (
+            isinstance(exc.orig, UniqueViolation)
+            and exc.orig.diag.constraint_name == "uq_projects_key"
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail={
+                    "code": "PROJECT_KEY_TAKEN",
+                    "message": "A project with this key already exists.",
+                },
+            ) from exc
+
+        raise
 
     return project
 

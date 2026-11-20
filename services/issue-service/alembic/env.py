@@ -12,11 +12,15 @@ if config.config_file_name is not None:
 
 database_url = os.getenv("DATABASE_URL")
 
-if database_url:
-    config.set_main_option(
-        "sqlalchemy.url",
-        database_url.replace("%", "%%"),
+if not database_url or not database_url.strip():
+    raise RuntimeError(
+        "DATABASE_URL must be configured to run Issue Service migrations"
     )
+
+config.set_main_option(
+    "sqlalchemy.url",
+    database_url.replace("%", "%%"),
+)
 
 target_metadata = Base.metadata
 

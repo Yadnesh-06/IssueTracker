@@ -81,7 +81,7 @@ services:
     environment:
       SERVICE_NAME: issue
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
-      DATABASE_URL: postgresql://issue_user:${ISSUE_DB_PASSWORD}@postgres:5432/issue_db
+      DATABASE_URL: postgresql+psycopg://issue_user:${ISSUE_DB_PASSWORD}@postgres:5432/issue_db
       RABBITMQ_URL: amqp://${RABBITMQ_USER:-tracker}:${RABBITMQ_PASSWORD}@rabbitmq:5672/
       JWT_PUBLIC_KEY: "${JWT_PUBLIC_KEY}"
       AUTH_INTERNAL_URL: http://auth-api:8000
@@ -176,7 +176,7 @@ services:
     environment:
       SERVICE_NAME: issue
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
-      DATABASE_URL: postgresql://issue_user:${ISSUE_DB_PASSWORD}@postgres:5432/issue_db
+      DATABASE_URL: postgresql+psycopg://issue_user:${ISSUE_DB_PASSWORD}@postgres:5432/issue_db
       RABBITMQ_URL: amqp://${RABBITMQ_USER:-tracker}:${RABBITMQ_PASSWORD}@rabbitmq:5672/
       JWT_PUBLIC_KEY: "${JWT_PUBLIC_KEY}"
     depends_on:

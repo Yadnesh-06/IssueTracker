@@ -50,7 +50,7 @@ test:
     ISSUE_DB_PORT: "5432"
     ISSUE_DB_NAME: issue_db
     ISSUE_DB_USER: issue_user
-    ISSUE_DATABASE_URL: postgresql://issue_user:ci_issue_test_password@postgres:5432/issue_db
+    ISSUE_DATABASE_URL: postgresql+psycopg://issue_user:ci_issue_test_password@postgres:5432/issue_db
   before_script:
     - apt-get update && apt-get install -y --no-install-recommends curl ca-certificates openssl postgresql-client && rm -rf /var/lib/apt/lists/*
     - curl -LsSf https://astral.sh/uv/install.sh | env UV_VERSION="$UV_VERSION" sh
