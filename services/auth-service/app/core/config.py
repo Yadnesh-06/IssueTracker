@@ -36,6 +36,7 @@ class Settings(BaseSettings):
     REFRESH_COOKIE_SAMESITE: Literal["lax"] = "lax"
 
     FRONTEND_ORIGIN: str = "http://localhost:5173"
+    INTERNAL_SERVICE_TOKEN: str | None = None
 
     JWT_PRIVATE_KEY_PATH: Path = Field(
         default=ROOT_DIR / "secrets" / "jwt" / "private.pem"

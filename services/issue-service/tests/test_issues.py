@@ -195,10 +195,6 @@ def test_create_issue_returns_201(client):
 
     create_issue_mock.assert_called_once()
     assert (
-        create_issue_mock.call_args.kwargs["access_token"]
-        == "test-access-token"
-    )
-    assert (
         create_issue_mock.call_args.kwargs["reporter_id"]
         == user.id
     )
@@ -705,7 +701,7 @@ def test_create_issue_without_authentication_returns_401(client):
         (
             AuthServiceUnavailableError(),
             503,
-            "AUTH_SERVICE_UNAVAILABLE",
+            "DEPENDENCY_UNAVAILABLE",
         ),
     ],
 )
