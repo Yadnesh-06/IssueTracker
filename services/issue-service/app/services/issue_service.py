@@ -28,6 +28,7 @@ from app.repositories.issue_repository import (
 from app.schemas.issue import (
     IssueCreate,
     IssueDetail,
+    IssueInternalLookup,
     IssueListItem,
     IssueListResponse,
     IssuePatch,
@@ -117,6 +118,19 @@ def get_issue_details(db: Session, issue_id: UUID) -> IssueDetail | None:
             "subtasks": get_issue_subtasks(db, issue.id),
         }
     )
+
+
+def get_issue_internal_lookup(
+    db: Session,
+    issue_id: UUID,
+) -> IssueInternalLookup | None:
+    """Return the issue metadata used by trusted internal services."""
+    issue = get_issue_by_id(db, issue_id)
+
+    if issue is None:
+        return None
+
+    return IssueInternalLookup.model_validate(issue)
 
 
 def list_issues(

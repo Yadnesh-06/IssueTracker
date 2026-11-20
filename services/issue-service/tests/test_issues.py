@@ -252,6 +252,63 @@ def test_get_issue_for_nonexistent_id_returns_404(stateless_client):
     assert response.json()["code"] == "ISSUE_NOT_FOUND"
 
 
+def test_internal_issue_lookup_returns_activity_metadata(
+    client,
+    issue_list_data,
+):
+    authenticate_client(client)
+    issue = issue_list_data["unassigned"]
+
+    response = client.get(
+        f"/internal/issues/{issue.id}",
+        headers=auth_headers(),
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "id": str(issue.id),
+        "project_id": str(issue.project_id),
+        "key": issue.key,
+        "title": issue.title,
+        "type": "task",
+        "status": "todo",
+        "priority": "medium",
+        "assignee_id": None,
+        "parent_id": str(issue.parent_id),
+    }
+
+
+def test_internal_issue_lookup_requires_authentication(stateless_client):
+    response = stateless_client.get(f"/internal/issues/{uuid4()}")
+
+    assert response.status_code == 401
+
+
+def test_internal_issue_lookup_returns_404_for_unknown_issue(
+    client,
+):
+    authenticate_client(client)
+
+    response = client.get(
+        f"/internal/issues/{uuid4()}",
+        headers=auth_headers(),
+    )
+
+    assert response.status_code == 404
+    assert response.json()["code"] == "ISSUE_NOT_FOUND"
+
+
+def test_internal_issue_lookup_rejects_malformed_uuid(stateless_client):
+    authenticate_client(stateless_client)
+
+    response = stateless_client.get(
+        "/internal/issues/not-a-uuid",
+        headers=auth_headers(),
+    )
+
+    assert response.status_code == 422
+
+
 def test_get_issue_with_malformed_uuid_returns_422(stateless_client):
     authenticate_client(stateless_client)
 
