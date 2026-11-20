@@ -5,6 +5,7 @@ from common.logging import configure_logging
 from common.middleware import RequestIDMiddleware
 from fastapi import FastAPI, HTTPException
 
+from app.api.notification_api import router as notifications_router
 from app.api.watcher_api import router as watchers_router
 from app.database import engine
 
@@ -21,6 +22,9 @@ app = FastAPI(
 register_exception_handlers(app, service_name="notification")
 
 app.include_router(watchers_router)
+
+
+app.include_router(notifications_router)
 
 app.add_middleware(
     RequestIDMiddleware,
