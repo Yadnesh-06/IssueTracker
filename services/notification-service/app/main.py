@@ -1,12 +1,12 @@
-import os
 
-from common.database import check_database_health, create_db_engine
+from common.database import check_database_health
 from common.exceptions import register_exception_handlers
 from common.logging import configure_logging
 from common.middleware import RequestIDMiddleware
 from fastapi import FastAPI, HTTPException
 
 from app.api.watcher_api import router as watchers_router
+from app.database import engine
 
 logger = configure_logging("notification")
 
@@ -18,12 +18,7 @@ app = FastAPI(
     openapi_url="/openapi.json",
 )
 
-database_url = os.getenv("DATABASE_URL")
-
-engine = create_db_engine(database_url) if database_url else None
-
 register_exception_handlers(app, service_name="notification")
-
 
 app.include_router(watchers_router)
 

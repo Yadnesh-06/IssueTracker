@@ -25,7 +25,7 @@ SessionLocal = (
 
 def get_db():
     if SessionLocal is None:
-        raise RuntimeError("DATABASE_URL nust be configured")
+        raise RuntimeError("DATABASE_URL must be configured")
 
     with SessionLocal() as session:
         yield session
