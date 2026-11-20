@@ -1,17 +1,20 @@
 
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
 import pytest
-from app.models import IssueType, Project
-from app.schemas.issue import IssueCreate
+
+from app.models import IssuePriority, IssueStatus, IssueType, Project
+from app.schemas.issue import IssueCreate, IssueResponse
 from app.services.auth_client import AuthServiceUnavailableError
 from app.services.issue_service import (
     InvalidAssigneeError,
     ParentIssueNotFoundError,
     ProjectNotFoundError,
     create_issue,
+    get_issue_details,
 )
 
 
@@ -174,3 +177,64 @@ def test_create_issue_rolls_back_when_auth_unavailable(
         create_issue(db, data, reporter_id, "test-token")
 
     rollback.assert_called_once()
+
+
+def test_get_issue_details_includes_parent_key_and_subtasks():
+    now = datetime.now(UTC)
+    parent_id = uuid4()
+    issue = IssueResponse(
+        id=uuid4(),
+        project_id=uuid4(),
+        number=2,
+        key="TEST-2",
+        type=IssueType.TASK,
+        title="Child issue",
+        description="Details",
+        status=IssueStatus.IN_PROGRESS,
+        priority=IssuePriority.HIGH,
+        reporter_id=uuid4(),
+        assignee_id=None,
+        parent_id=parent_id,
+        labels=["backend"],
+        story_points=None,
+        start_date=None,
+        due_date=None,
+        rank="a1",
+        created_at=now,
+        updated_at=now,
+    )
+    subtask = SimpleNamespace(
+        id=uuid4(),
+        key="TEST-3",
+        title="Nested detail",
+        status=IssueStatus.TODO,
+        assignee_id=None,
+        type=IssueType.TASK,
+    )
+    db = SimpleNamespace()
+
+    with (
+        patch(
+            "app.services.issue_service.get_issue_by_id",
+            side_effect=[issue, SimpleNamespace(key="TEST-1")],
+        ),
+        patch(
+            "app.services.issue_service.get_issue_subtasks",
+            return_value=[subtask],
+        ),
+    ):
+        details = get_issue_details(db, issue.id)
+
+    assert details is not None
+    assert details.parent_key == "TEST-1"
+    assert details.subtasks[0].key == "TEST-3"
+    assert details.id == issue.id
+    assert details.project_id == issue.project_id
+
+
+def test_get_issue_details_returns_none_for_missing_issue():
+    with patch(
+        "app.services.issue_service.get_issue_by_id",
+        return_value=None,
+    ):
+        assert get_issue_details(SimpleNamespace(), uuid4()) is None

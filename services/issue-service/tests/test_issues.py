@@ -6,6 +6,10 @@ from unittest.mock import patch
 from uuid import uuid4
 
 import pytest
+from common.auth import CurrentUser, get_current_user
+from fastapi.testclient import TestClient
+
+from app.database import get_db
 from app.main import app
 from app.models import IssuePriority, IssueStatus, IssueType
 from app.services.auth_client import AuthServiceUnavailableError
@@ -15,7 +19,6 @@ from app.services.issue_service import (
     ParentIssueNotFoundError,
     ProjectNotFoundError,
 )
-from common.auth import CurrentUser, get_current_user
 
 
 def authenticate_client(client):
@@ -29,6 +32,20 @@ def authenticate_client(client):
 
 def auth_headers():
     return {"Authorization": "Bearer test-access-token"}
+
+
+@pytest.fixture
+def stateless_client():
+    def override_get_db():
+        yield None
+
+    app.dependency_overrides[get_db] = override_get_db
+
+    try:
+        with TestClient(app, raise_server_exceptions=False) as test_client:
+            yield test_client
+    finally:
+        app.dependency_overrides.clear()
 
 
 def make_issue(reporter_id):
@@ -54,6 +71,8 @@ def make_issue(reporter_id):
         rank="000000000001",
         created_at=now,
         updated_at=now,
+        parent_key=None,
+        subtasks=[],
     )
 
 
@@ -88,6 +107,69 @@ def test_create_issue_returns_201(client):
         create_issue_mock.call_args.kwargs["reporter_id"]
         == user.id
     )
+
+
+def test_get_issue_returns_details(stateless_client):
+    authenticate_client(stateless_client)
+    issue = make_issue(uuid4())
+    issue.parent_key = "PARENT-1"
+    issue.subtasks = [
+        SimpleNamespace(
+            id=uuid4(),
+            key="TEST-2",
+            title="Subtask",
+            status=IssueStatus.IN_PROGRESS,
+            assignee_id=uuid4(),
+            type=IssueType.TASK,
+        )
+    ]
+
+    with patch(
+        "app.api.issues.get_issue_details",
+        return_value=issue,
+    ) as get_issue_mock:
+        response = stateless_client.get(
+            f"/api/issues/{issue.id}",
+            headers=auth_headers(),
+        )
+
+    assert response.status_code == 200
+    assert response.json()["id"] == str(issue.id)
+    assert response.json()["parent_key"] == "PARENT-1"
+    assert response.json()["subtasks"][0]["key"] == "TEST-2"
+    assert "sprint_id" not in response.json()
+    assert "number" not in response.json()
+    get_issue_mock.assert_called_once()
+
+
+def test_get_issue_without_authentication_returns_401(stateless_client):
+    response = stateless_client.get(f"/api/issues/{uuid4()}")
+
+    assert response.status_code == 401
+
+
+def test_get_issue_for_nonexistent_id_returns_404(stateless_client):
+    authenticate_client(stateless_client)
+
+    with patch("app.api.issues.get_issue_details", return_value=None):
+        response = stateless_client.get(
+            f"/api/issues/{uuid4()}",
+            headers=auth_headers(),
+        )
+
+    assert response.status_code == 404
+    assert response.json()["code"] == "ISSUE_NOT_FOUND"
+
+
+def test_get_issue_with_malformed_uuid_returns_422(stateless_client):
+    authenticate_client(stateless_client)
+
+    response = stateless_client.get(
+        "/api/issues/not-a-uuid",
+        headers=auth_headers(),
+    )
+
+    assert response.status_code == 422
 
 
 def test_create_issue_without_authentication_returns_401(client):
