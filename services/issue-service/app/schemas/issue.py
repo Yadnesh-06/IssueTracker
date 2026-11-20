@@ -130,6 +130,33 @@ class IssueResponse(BaseModel):
     updated_at: datetime
 
 
+class IssueListItem(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    key: str
+    type: IssueType
+    title: str
+    status: IssueStatus
+    priority: IssuePriority
+    assignee_id: UUID | None
+    reporter_id: UUID
+    parent_id: UUID | None
+    parent_key: str | None
+    labels: list[str]
+    story_points: Decimal | None
+    due_date: date | None
+    rank: str
+    updated_at: datetime
+
+
+class IssueListResponse(BaseModel):
+    items: list[IssueListItem]
+    total: int
+    limit: int
+    offset: int
+
+
 class IssueSubtaskResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

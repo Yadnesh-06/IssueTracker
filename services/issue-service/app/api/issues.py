@@ -1,16 +1,18 @@
 
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 from common.auth import CurrentUser, bearer_scheme, get_current_user
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.security import HTTPAuthorizationCredentials
 from sqlalchemy.orm import Session
 
 from app.database import get_db
+from app.models import IssuePriority, IssueStatus, IssueType
 from app.schemas.issue import (
     IssueCreate,
     IssueDetail,
+    IssueListResponse,
     IssuePatch,
     IssueReplace,
     IssueResponse,
@@ -25,10 +27,73 @@ from app.services.issue_service import (
     ProjectNotFoundError,
     create_issue,
     get_issue_details,
+    list_issues,
     update_issue,
 )
 
 router = APIRouter(prefix="/issues", tags=["Issues"])
+
+
+@router.get("", response_model=IssueListResponse)
+def list_issues_endpoint(
+    _current_user: Annotated[CurrentUser, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+    project: UUID | None = None,
+    statuses: Annotated[list[IssueStatus] | None, Query(alias="status")] = None,
+    priorities: Annotated[
+        list[IssuePriority] | None,
+        Query(alias="priority"),
+    ] = None,
+    types: Annotated[list[IssueType] | None, Query(alias="type")] = None,
+    assignee: str | None = None,
+    label: str | None = Query(default=None, min_length=1),
+    parent: UUID | None = None,
+    q: str | None = Query(default=None, min_length=1),
+    order: Literal["rank", "-created_at"] = "-created_at",
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+    offset: Annotated[int, Query(ge=0)] = 0,
+    sprint: str | None = None,
+) -> IssueListResponse:
+    if sprint is not None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail={
+                "code": "SPRINT_FILTER_UNAVAILABLE",
+                "message": "Sprint filtering is not available",
+            },
+        )
+
+    assignee_id = None
+    unassigned_only = False
+    if assignee == "none":
+        unassigned_only = True
+    elif assignee is not None:
+        try:
+            assignee_id = UUID(assignee)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail={
+                    "code": "INVALID_ASSIGNEE_FILTER",
+                    "message": "Assignee must be a UUID or 'none'",
+                },
+            ) from exc
+
+    return list_issues(
+        db,
+        project_id=project,
+        statuses=statuses,
+        priorities=priorities,
+        types=types,
+        assignee_id=assignee_id,
+        unassigned_only=unassigned_only,
+        label=label,
+        parent_id=parent,
+        query=q.strip() if q is not None else None,
+        order=order,
+        limit=limit,
+        offset=offset,
+    )
 
 
 def _update_issue_response(
