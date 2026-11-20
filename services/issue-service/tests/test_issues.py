@@ -6,9 +6,6 @@ from unittest.mock import patch
 from uuid import uuid4
 
 import pytest
-from common.auth import CurrentUser, get_current_user
-from fastapi.testclient import TestClient
-
 from app.database import get_db
 from app.main import app
 from app.models import IssuePriority, IssueStatus, IssueType
@@ -20,6 +17,8 @@ from app.services.issue_service import (
     ParentIssueNotFoundError,
     ProjectNotFoundError,
 )
+from common.auth import CurrentUser, get_current_user
+from fastapi.testclient import TestClient
 
 
 def authenticate_client(client):

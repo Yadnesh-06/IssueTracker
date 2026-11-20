@@ -1,10 +1,6 @@
 
 import uuid
 
-from common.events import build_event
-from sqlalchemy import event as sqlalchemy_event
-from sqlalchemy.orm import Session
-
 from app.models import (
     Issue,
     IssuePriority,
@@ -20,6 +16,9 @@ from app.repositories.issue_repository import (
     get_issue_by_id,
     get_issue_subtasks,
 )
+from common.events import build_event
+from sqlalchemy import event as sqlalchemy_event
+from sqlalchemy.orm import Session
 
 
 def create_project(db_session: Session) -> Project:
