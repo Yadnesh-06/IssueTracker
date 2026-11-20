@@ -56,3 +56,39 @@ class IssueResponse(BaseModel):
     rank: str
     created_at: datetime
     updated_at: datetime
+
+
+class IssueSubtaskResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    key: str
+    title: str
+    status: IssueStatus
+    assignee_id: UUID | None
+    type: IssueType
+
+
+class IssueDetail(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    key: str
+    type: IssueType
+    title: str
+    status: IssueStatus
+    priority: IssuePriority
+    assignee_id: UUID | None
+    reporter_id: UUID
+    parent_id: UUID | None
+    parent_key: str | None
+    labels: list[str]
+    story_points: Decimal | None
+    due_date: date | None
+    rank: str
+    updated_at: datetime
+    project_id: UUID
+    description: str | None
+    start_date: date | None
+    created_at: datetime
+    subtasks: list[IssueSubtaskResponse]

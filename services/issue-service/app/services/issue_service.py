@@ -9,8 +9,10 @@ from app.repositories.issue_repository import (
     add_issue,
     add_outbox_event,
     allocate_issue_number,
+    get_issue_by_id,
+    get_issue_subtasks,
 )
-from app.schemas.issue import IssueCreate
+from app.schemas.issue import IssueCreate, IssueDetail, IssueResponse
 from app.services.auth_client import validate_assignee
 from app.utils.ranking import (
     RankSpaceExhaustedError,
@@ -33,6 +35,29 @@ class InvalidParentIssueError(Exception):
 
 class InvalidAssigneeError(Exception):
     pass
+
+
+def get_issue_details(db: Session, issue_id: UUID) -> IssueDetail | None:
+    """Fetch an issue and its parent key and subtasks for the detail view."""
+    issue = get_issue_by_id(db, issue_id)
+
+    if issue is None:
+        return None
+
+    parent = (
+        get_issue_by_id(db, issue.parent_id)
+        if issue.parent_id is not None
+        else None
+    )
+    issue_data = IssueResponse.model_validate(issue).model_dump()
+
+    return IssueDetail.model_validate(
+        {
+            **issue_data,
+            "parent_key": parent.key if parent is not None else None,
+            "subtasks": get_issue_subtasks(db, issue.id),
+        }
+    )
 
 
 def create_issue(
