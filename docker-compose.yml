@@ -130,6 +130,8 @@ services:
       dockerfile: services/notification-service/Dockerfile
     container_name: issuetracker-notification-api
     restart: unless-stopped
+    ports:
+      - "127.0.0.1:8003:8000"
     environment:
       SERVICE_NAME: notification
       LOG_LEVEL: ${LOG_LEVEL:-INFO}

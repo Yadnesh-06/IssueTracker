@@ -8,31 +8,31 @@ from app.repositories import watcher_repository
 
 
 def select_notification_recipients(
-        session: Session,
-        issue_id: UUID,
-        actor_id: UUID,
-        mentioned_user_id: set[UUID] | None = None
+    session: Session,
+    issue_id: UUID,
+    actor_id: UUID,
+    mentioned_user_ids: set[UUID] | None = None,
+    include_watchers: bool = True,
 ) -> list[UUID]:
-    """Select eligible recipients for an issue activity notification."""
+    """Return active recipients, excluding the actor and duplicates."""
 
-    # Retrive existing watchers
-    watcher_ids = set(watcher_repository.get_watchers(session, issue_id))
+    recipient_ids = set()
 
-    # Icnlude users explicitly mentioned in the activity.
-    recipient_ids = watcher_ids | (mentioned_user_id or set())
+    if include_watchers:
+        recipient_ids.update(
+            watcher_repository.get_watchers(session, issue_id)
+        )
 
-    # Never notify the user who performed the action.
+    recipient_ids.update(mentioned_user_ids or set())
+
     recipient_ids.discard(actor_id)
 
     if not recipient_ids:
         return []
 
-    # Only active users in the recipient directory are eligible for notifications.
     statement = select(Recipient.user_id).where(
         Recipient.user_id.in_(recipient_ids),
         Recipient.status == "active",
     )
 
-    eligible_ids = session.scalars(statement).all()
-
-    return sorted(eligible_ids)
+    return sorted(session.scalars(statement).all())
