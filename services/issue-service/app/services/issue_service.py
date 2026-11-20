@@ -1,27 +1,16 @@
-import enum
-from datetime import date
-from decimal import Decimal
 from uuid import UUID
 
 from common.events import build_event
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models import Issue, IssueStatus, IssueType, OutboxEvent, Project
+from app.models import Issue, IssueStatus, OutboxEvent, Project
 from app.repositories.issue_repository import (
     add_issue,
     add_outbox_event,
     allocate_issue_number,
-    get_issue_by_id,
-    get_issue_subtasks,
 )
-from app.schemas.issue import (
-    IssueCreate,
-    IssueDetail,
-    IssuePatch,
-    IssueReplace,
-    IssueResponse,
-)
+from app.schemas.issue import IssueCreate
 from app.services.auth_client import validate_assignee
 from app.utils.ranking import (
     RankSpaceExhaustedError,
@@ -44,154 +33,6 @@ class InvalidParentIssueError(Exception):
 
 class InvalidAssigneeError(Exception):
     pass
-
-
-class IssueNotFoundError(Exception):
-    pass
-
-
-class InvalidIssueUpdateError(Exception):
-    pass
-
-
-EDITABLE_ISSUE_FIELDS = (
-    "type",
-    "title",
-    "description",
-    "status",
-    "priority",
-    "assignee_id",
-    "labels",
-    "story_points",
-    "start_date",
-    "due_date",
-)
-
-
-def _serialize_issue_change(field: str, value):
-    if field == "description":
-        return None
-    if value is None:
-        return None
-    if field == "labels":
-        return sorted(value)
-    if isinstance(value, enum.Enum):
-        return value.value
-    if isinstance(value, UUID):
-        return str(value)
-    if isinstance(value, (date, Decimal)):
-        return str(value) if isinstance(value, Decimal) else value.isoformat()
-    return value
-
-
-def get_issue_details(db: Session, issue_id: UUID) -> IssueDetail | None:
-    """Fetch an issue and its parent key and subtasks for the detail view."""
-    issue = get_issue_by_id(db, issue_id)
-
-    if issue is None:
-        return None
-
-    parent = (
-        get_issue_by_id(db, issue.parent_id)
-        if issue.parent_id is not None
-        else None
-    )
-    issue_data = IssueResponse.model_validate(issue).model_dump()
-
-    return IssueDetail.model_validate(
-        {
-            **issue_data,
-            "parent_key": parent.key if parent is not None else None,
-            "subtasks": get_issue_subtasks(db, issue.id),
-        }
-    )
-
-
-def update_issue(
-    db: Session,
-    issue_id: UUID,
-    data: IssuePatch | IssueReplace,
-    actor_id: UUID,
-    access_token: str,
-    request_id: str | None = None,
-) -> Issue:
-    """Update an issue and record its changes atomically."""
-    try:
-        issue = get_issue_by_id(db, issue_id)
-        if issue is None:
-            raise IssueNotFoundError()
-
-        updates = data.model_dump(exclude_unset=True)
-        new_start_date = updates.get("start_date", issue.start_date)
-        new_due_date = updates.get("due_date", issue.due_date)
-        if (
-            new_start_date is not None
-            and new_due_date is not None
-            and new_start_date > new_due_date
-        ):
-            raise InvalidIssueUpdateError(
-                "Start date cannot be after due date"
-            )
-
-        new_type = updates.get("type", issue.type)
-        if issue.parent_id is not None and new_type != IssueType.TASK:
-            raise InvalidParentIssueError()
-
-        changes = []
-        for field in EDITABLE_ISSUE_FIELDS:
-            if field not in updates:
-                continue
-
-            old_value = getattr(issue, field)
-            new_value = updates[field]
-            if old_value == new_value:
-                continue
-
-            if (
-                field == "assignee_id"
-                and new_value is not None
-                and not validate_assignee(new_value, access_token)
-            ):
-                raise InvalidAssigneeError()
-
-            changes.append(
-                {
-                    "field": field,
-                    "from": _serialize_issue_change(field, old_value),
-                    "to": _serialize_issue_change(field, new_value),
-                }
-            )
-            setattr(issue, field, new_value)
-
-        if changes:
-            db.flush()
-            event = build_event(
-                type="issue.updated",
-                request_id=request_id,
-                payload={
-                    "issue_id": str(issue.id),
-                    "project_id": str(issue.project_id),
-                    "key": issue.key,
-                    "actor_id": str(actor_id),
-                    "changes": changes,
-                },
-            )
-            add_outbox_event(
-                db,
-                OutboxEvent(
-                    event_id=event.event_id,
-                    type=event.type,
-                    payload=event.model_dump(mode="json"),
-                ),
-            )
-
-        db.commit()
-        db.refresh(issue)
-        return issue
-
-    except Exception:
-        db.rollback()
-        raise
 
 
 def create_issue(

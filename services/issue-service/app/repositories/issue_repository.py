@@ -1,7 +1,7 @@
 
 from uuid import UUID
 
-from sqlalchemy import select, update
+from sqlalchemy import update
 from sqlalchemy.orm import Session
 
 from app.models import Issue, OutboxEvent, Project
@@ -31,20 +31,6 @@ def get_issue_by_id(
 ) -> Issue | None:
     """Fetch an issue by its UUID."""
     return db.get(Issue, issue_id)
-
-
-def get_issue_subtasks(
-    db: Session,
-    parent_id: UUID,
-) -> list[Issue]:
-    """Fetch an issue's subtasks in stable key order."""
-    return list(
-        db.scalars(
-            select(Issue)
-            .where(Issue.parent_id == parent_id)
-            .order_by(Issue.key, Issue.id)
-        ).all()
-    )
 
 
 def add_issue(
