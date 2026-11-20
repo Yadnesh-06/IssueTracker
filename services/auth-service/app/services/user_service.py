@@ -204,6 +204,7 @@ def update_user_profile(
             payload={
                 "user_id": str(user.id),
                 "username": user.username,
+                "email": user.email,
                 "display_name": user.display_name,
                 "bio": user.bio,
                 "job_title": user.job_title,
@@ -273,6 +274,7 @@ def upload_user_profile_picture(
             payload={
                 "user_id": str(user.id),
                 "username": user.username,
+                "email": user.email,
                 "display_name": user.display_name,
                 "bio": user.bio,
                 "job_title": user.job_title,
@@ -352,6 +354,7 @@ def delete_user_profile_picture(
             payload={
                 "user_id": str(user.id),
                 "username": user.username,
+                "email": user.email,
                 "display_name": user.display_name,
                 "bio": user.bio,
                 "job_title": user.job_title,

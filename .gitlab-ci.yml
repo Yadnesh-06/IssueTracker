@@ -39,13 +39,14 @@ test:
     - name: postgres:17
       alias: postgres
   variables:
-    POSTGRES_DB: auth_db
+    POSTGRES_DB: auth_test_db
     POSTGRES_USER: auth_user
     POSTGRES_PASSWORD: ci_test_password
     AUTH_DB_PASSWORD: ci_test_password
     ISSUE_DB_PASSWORD: ci_issue_test_password
     AUTH_DB_HOST: postgres
     AUTH_DB_PORT: "5432"
+    AUTH_DB_NAME: auth_test_db
     ISSUE_DB_HOST: postgres
     ISSUE_DB_PORT: "5432"
     ISSUE_DB_NAME: issue_db

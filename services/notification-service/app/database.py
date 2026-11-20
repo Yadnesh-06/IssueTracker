@@ -1,0 +1,31 @@
+import os
+
+from common.database import create_db_engine
+from sqlalchemy.orm import DeclarativeBase, sessionmaker
+
+
+class Base(DeclarativeBase):
+    """Base class for Notification Service database model."""
+
+
+database_url = os.getenv("DATABASE_URL")
+
+engine = create_db_engine(database_url) if database_url else None
+
+SessionLocal = (
+    sessionmaker(
+        bind=engine,
+        autoflush=False,
+        expire_on_commit=False,
+    )
+    if engine is not None
+    else None
+)
+
+
+def get_db():
+    if SessionLocal is None:
+        raise RuntimeError("DATABASE_URL must be configured")
+
+    with SessionLocal() as session:
+        yield session
