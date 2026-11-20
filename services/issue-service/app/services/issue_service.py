@@ -7,7 +7,14 @@ from common.events import build_event
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models import Issue, IssueStatus, IssueType, OutboxEvent, Project
+from app.models import (
+    Issue,
+    IssuePriority,
+    IssueStatus,
+    IssueType,
+    OutboxEvent,
+    Project,
+)
 from app.repositories.issue_repository import (
     add_issue,
     add_outbox_event,
@@ -15,9 +22,14 @@ from app.repositories.issue_repository import (
     get_issue_by_id,
     get_issue_subtasks,
 )
+from app.repositories.issue_repository import (
+    list_issues as query_issues,
+)
 from app.schemas.issue import (
     IssueCreate,
     IssueDetail,
+    IssueListItem,
+    IssueListResponse,
     IssuePatch,
     IssueReplace,
     IssueResponse,
@@ -104,6 +116,55 @@ def get_issue_details(db: Session, issue_id: UUID) -> IssueDetail | None:
             "parent_key": parent.key if parent is not None else None,
             "subtasks": get_issue_subtasks(db, issue.id),
         }
+    )
+
+
+def list_issues(
+    db: Session,
+    *,
+    project_id: UUID | None,
+    statuses: list[IssueStatus] | None,
+    priorities: list[IssuePriority] | None,
+    types: list[IssueType] | None,
+    assignee_id: UUID | None,
+    unassigned_only: bool,
+    label: str | None,
+    parent_id: UUID | None,
+    query: str | None,
+    order: str,
+    limit: int,
+    offset: int,
+) -> IssueListResponse:
+    rows, total = query_issues(
+        db,
+        project_id=project_id,
+        statuses=statuses,
+        priorities=priorities,
+        types=types,
+        assignee_id=assignee_id,
+        unassigned_only=unassigned_only,
+        label=label,
+        parent_id=parent_id,
+        query=query,
+        order=order,
+        limit=limit,
+        offset=offset,
+    )
+
+    items = []
+    for issue, parent_key in rows:
+        issue_data = IssueResponse.model_validate(issue).model_dump()
+        items.append(
+            IssueListItem.model_validate(
+                {**issue_data, "parent_key": parent_key}
+            )
+        )
+
+    return IssueListResponse(
+        items=items,
+        total=total,
+        limit=limit,
+        offset=offset,
     )
 
 
