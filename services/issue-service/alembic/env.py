@@ -2,7 +2,12 @@ import os
 from logging.config import fileConfig
 
 from alembic import context
-from app.models import Base, Project  # noqa: F401
+from app.models import (  # noqa: F401
+    Base,
+    Issue,
+    OutboxEvent,
+    Project,
+)
 from sqlalchemy import engine_from_config, pool
 
 config = context.config
