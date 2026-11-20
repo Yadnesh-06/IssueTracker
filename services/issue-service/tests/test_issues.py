@@ -16,6 +16,7 @@ from app.services.auth_client import AuthServiceUnavailableError
 from app.services.issue_service import (
     InvalidAssigneeError,
     InvalidParentIssueError,
+    IssueNotFoundError,
     ParentIssueNotFoundError,
     ProjectNotFoundError,
 )
@@ -167,6 +168,136 @@ def test_get_issue_with_malformed_uuid_returns_422(stateless_client):
     response = stateless_client.get(
         "/api/issues/not-a-uuid",
         headers=auth_headers(),
+    )
+
+    assert response.status_code == 422
+
+
+def test_patch_issue_returns_details_for_signed_in_user(stateless_client):
+    user = authenticate_client(stateless_client)
+    issue = make_issue(user.id)
+    issue.status = IssueStatus.DONE
+    issue.title = "Updated title"
+
+    with (
+        patch("app.api.issues.update_issue", return_value=issue) as update_mock,
+        patch("app.api.issues.get_issue_details", return_value=issue),
+    ):
+        response = stateless_client.patch(
+            f"/api/issues/{issue.id}",
+            headers=auth_headers(),
+            json={"status": "done", "title": "Updated title"},
+        )
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "done"
+    assert response.json()["title"] == "Updated title"
+    assert update_mock.call_args.kwargs["actor_id"] == user.id
+    assert update_mock.call_args.kwargs["data"].title == "Updated title"
+
+
+def test_put_issue_replaces_editable_fields(stateless_client):
+    user = authenticate_client(stateless_client)
+    issue = make_issue(user.id)
+
+    with (
+        patch("app.api.issues.update_issue", return_value=issue),
+        patch("app.api.issues.get_issue_details", return_value=issue),
+    ):
+        response = stateless_client.put(
+            f"/api/issues/{issue.id}",
+            headers=auth_headers(),
+            json={
+                "type": "task",
+                "title": "Replacement title",
+                "description": None,
+                "status": "todo",
+                "priority": "none",
+                "assignee_id": None,
+                "labels": [],
+                "story_points": None,
+                "start_date": None,
+                "due_date": None,
+            },
+        )
+
+    assert response.status_code == 200
+
+
+def test_edit_issue_without_authentication_returns_401(stateless_client):
+    response = stateless_client.patch(
+        f"/api/issues/{uuid4()}",
+        json={"title": "Updated title"},
+    )
+
+    assert response.status_code == 401
+
+
+def test_patch_issue_for_nonexistent_id_returns_404(stateless_client):
+    authenticate_client(stateless_client)
+
+    with patch(
+        "app.api.issues.update_issue",
+        side_effect=IssueNotFoundError(),
+    ):
+        response = stateless_client.patch(
+            f"/api/issues/{uuid4()}",
+            headers=auth_headers(),
+            json={"status": "done"},
+        )
+
+    assert response.status_code == 404
+    assert response.json()["code"] == "ISSUE_NOT_FOUND"
+
+
+@pytest.mark.parametrize("field", ["project_id", "parent_id"])
+def test_patch_issue_rejects_immutable_ids(stateless_client, field):
+    authenticate_client(stateless_client)
+
+    with patch("app.api.issues.update_issue") as update_mock:
+        response = stateless_client.patch(
+            f"/api/issues/{uuid4()}",
+            headers=auth_headers(),
+            json={field: str(uuid4())},
+        )
+
+    assert response.status_code == 422
+    assert response.json()["code"] == "IMMUTABLE_FIELD"
+    update_mock.assert_not_called()
+
+
+def test_patch_issue_rejects_null_required_fields(stateless_client):
+    authenticate_client(stateless_client)
+
+    response = stateless_client.patch(
+        f"/api/issues/{uuid4()}",
+        headers=auth_headers(),
+        json={"title": None},
+    )
+
+    assert response.status_code == 422
+    assert response.json()["code"] == "VALIDATION_ERROR"
+
+
+def test_patch_issue_requires_valid_labels(stateless_client):
+    authenticate_client(stateless_client)
+
+    response = stateless_client.patch(
+        f"/api/issues/{uuid4()}",
+        headers=auth_headers(),
+        json={"labels": [" "]},
+    )
+
+    assert response.status_code == 422
+
+
+def test_put_issue_requires_all_editable_fields(stateless_client):
+    authenticate_client(stateless_client)
+
+    response = stateless_client.put(
+        f"/api/issues/{uuid4()}",
+        headers=auth_headers(),
+        json={"title": "Replacement title"},
     )
 
     assert response.status_code == 422

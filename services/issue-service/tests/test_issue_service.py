@@ -1,20 +1,30 @@
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
+from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
 import pytest
 
-from app.models import IssuePriority, IssueStatus, IssueType, Project
-from app.schemas.issue import IssueCreate, IssueResponse
+from app.models import (
+    Issue,
+    IssuePriority,
+    IssueStatus,
+    IssueType,
+    OutboxEvent,
+    Project,
+)
+from app.schemas.issue import IssueCreate, IssuePatch, IssueResponse
 from app.services.auth_client import AuthServiceUnavailableError
 from app.services.issue_service import (
     InvalidAssigneeError,
+    InvalidIssueUpdateError,
     ParentIssueNotFoundError,
     ProjectNotFoundError,
     create_issue,
     get_issue_details,
+    update_issue,
 )
 
 
@@ -238,3 +248,233 @@ def test_get_issue_details_returns_none_for_missing_issue():
         return_value=None,
     ):
         assert get_issue_details(SimpleNamespace(), uuid4()) is None
+
+
+def create_persisted_issue(db_session, status=IssueStatus.TODO):
+    suffix = "".join(
+        chr(ord("A") + int(char, 16))
+        for char in uuid4().hex[:6]
+    )
+    project = Project(
+        key=f"P{suffix}",
+        name="Issue update test project",
+        issue_counter=1,
+    )
+    db_session.add(project)
+    db_session.flush()
+
+    issue = Issue(
+        project_id=project.id,
+        number=1,
+        key=f"{project.key}-1",
+        type=IssueType.TASK,
+        title="Original title",
+        description="Original description",
+        status=status,
+        priority=IssuePriority.NONE,
+        reporter_id=uuid4(),
+        labels=["original"],
+        rank="a0",
+    )
+    db_session.add(issue)
+    db_session.flush()
+    db_session.commit()
+    return issue
+
+
+def test_update_issue_persists_changes_and_writes_event(db_session):
+    issue = create_persisted_issue(db_session)
+    actor_id = uuid4()
+    assignee_id = uuid4()
+
+    with patch(
+        "app.services.issue_service.validate_assignee",
+        return_value=True,
+    ):
+        updated = update_issue(
+            db_session,
+            issue.id,
+            IssuePatch(
+                type=IssueType.STORY,
+                title="Updated title",
+                status=IssueStatus.DONE,
+                description="New description",
+                priority=IssuePriority.HIGH,
+                assignee_id=assignee_id,
+                labels=[" Bug ", "backend", "bug"],
+                story_points=Decimal("3.5"),
+                start_date=date(2026, 3, 1),
+                due_date=date(2026, 3, 14),
+            ),
+            actor_id=actor_id,
+            access_token="test-token",
+            request_id="update-request",
+        )
+
+    event = (
+        db_session.query(OutboxEvent)
+        .filter_by(type="issue.updated")
+        .one()
+    )
+    payload = event.payload["payload"]
+
+    assert updated.title == "Updated title"
+    assert updated.type == IssueType.STORY
+    assert updated.status == IssueStatus.DONE
+    assert updated.priority == IssuePriority.HIGH
+    assert updated.labels == ["backend", "bug"]
+    assert updated.assignee_id == assignee_id
+    assert payload["issue_id"] == str(issue.id)
+    assert payload["project_id"] == str(issue.project_id)
+    assert payload["actor_id"] == str(actor_id)
+    assert payload["changes"] == [
+        {"field": "type", "from": "task", "to": "story"},
+        {"field": "title", "from": "Original title", "to": "Updated title"},
+        {"field": "description", "from": None, "to": None},
+        {"field": "status", "from": "todo", "to": "done"},
+        {"field": "priority", "from": "none", "to": "high"},
+        {"field": "assignee_id", "from": None, "to": str(assignee_id)},
+        {"field": "labels", "from": ["original"], "to": ["backend", "bug"]},
+        {"field": "story_points", "from": None, "to": "3.5"},
+        {"field": "start_date", "from": None, "to": "2026-03-01"},
+        {"field": "due_date", "from": None, "to": "2026-03-14"},
+    ]
+    assert event.payload["meta"]["request_id"] == "update-request"
+
+
+def test_update_issue_supports_every_status_transition(db_session):
+    issue = create_persisted_issue(db_session)
+    actor_id = uuid4()
+
+    for old_status in IssueStatus:
+        for new_status in IssueStatus:
+            if old_status == new_status:
+                continue
+
+            issue.status = old_status
+            db_session.flush()
+            updated = update_issue(
+                db_session,
+                issue.id,
+                IssuePatch(status=new_status),
+                actor_id=actor_id,
+                access_token="test-token",
+            )
+
+            assert updated.status == new_status
+
+
+def test_update_issue_noop_does_not_write_event_or_change_timestamp(
+    db_session,
+):
+    issue = create_persisted_issue(db_session)
+    original_updated_at = issue.updated_at
+
+    updated = update_issue(
+        db_session,
+        issue.id,
+        IssuePatch(title=issue.title),
+        actor_id=uuid4(),
+        access_token="test-token",
+    )
+
+    event_count = (
+        db_session.query(OutboxEvent)
+        .filter_by(type="issue.updated")
+        .count()
+    )
+    assert updated.updated_at == original_updated_at
+    assert event_count == 0
+
+
+def test_update_issue_rolls_back_issue_when_event_write_fails(db_session):
+    issue = create_persisted_issue(db_session)
+    issue_id = issue.id
+
+    with (
+        patch(
+            "app.services.issue_service.add_outbox_event",
+            side_effect=RuntimeError("outbox write failed"),
+        ),
+        pytest.raises(RuntimeError, match="outbox write failed"),
+    ):
+        update_issue(
+            db_session,
+            issue_id,
+            IssuePatch(title="Should roll back"),
+            actor_id=uuid4(),
+            access_token="test-token",
+        )
+
+    db_session.expire_all()
+    persisted_issue = db_session.get(Issue, issue_id)
+    assert persisted_issue is not None
+    assert persisted_issue.title == "Original title"
+    assert (
+        db_session.query(OutboxEvent)
+        .filter_by(type="issue.updated")
+        .count()
+        == 0
+    )
+
+
+def test_update_issue_rejects_invalid_date_range_without_persisting(
+    db_session,
+):
+    issue = create_persisted_issue(db_session)
+    issue.start_date = datetime(2026, 1, 10).date()
+    issue.due_date = datetime(2026, 1, 20).date()
+    db_session.flush()
+    db_session.commit()
+
+    with pytest.raises(InvalidIssueUpdateError):
+        update_issue(
+            db_session,
+            issue.id,
+            IssuePatch(start_date=datetime(2026, 1, 21).date()),
+            actor_id=uuid4(),
+            access_token="test-token",
+        )
+
+    db_session.expire_all()
+    persisted_issue = db_session.get(Issue, issue.id)
+    assert persisted_issue is not None
+    assert persisted_issue.start_date == datetime(2026, 1, 10).date()
+    assert (
+        db_session.query(OutboxEvent)
+        .filter_by(type="issue.updated")
+        .count()
+        == 0
+    )
+
+
+def test_update_issue_rejects_invalid_assignee_without_persisting(
+    db_session,
+):
+    issue = create_persisted_issue(db_session)
+
+    with (
+        patch(
+            "app.services.issue_service.validate_assignee",
+            return_value=False,
+        ),
+        pytest.raises(InvalidAssigneeError),
+    ):
+        update_issue(
+            db_session,
+            issue.id,
+            IssuePatch(assignee_id=uuid4()),
+            actor_id=uuid4(),
+            access_token="test-token",
+        )
+
+    db_session.expire_all()
+    persisted_issue = db_session.get(Issue, issue.id)
+    assert persisted_issue is not None
+    assert persisted_issue.assignee_id is None
+    assert (
+        db_session.query(OutboxEvent)
+        .filter_by(type="issue.updated")
+        .count()
+        == 0
+    )
