@@ -173,7 +173,6 @@ def update_issue(
     issue_id: UUID,
     data: IssuePatch | IssueReplace,
     actor_id: UUID,
-    access_token: str,
     request_id: str | None = None,
 ) -> Issue:
     """Update an issue and record its changes atomically."""
@@ -211,7 +210,7 @@ def update_issue(
             if (
                 field == "assignee_id"
                 and new_value is not None
-                and not validate_assignee(new_value, access_token)
+                and not validate_assignee(new_value)
             ):
                 raise InvalidAssigneeError()
 
@@ -259,7 +258,6 @@ def create_issue(
     db: Session,
     data: IssueCreate,
     reporter_id: UUID,
-    access_token: str,
     request_id: str | None = None,
 ) -> Issue:
     """Create an issue and its outbox event atomically."""
@@ -281,7 +279,6 @@ def create_issue(
 
         if data.assignee_id is not None and not validate_assignee(
             data.assignee_id,
-            access_token,
         ):
             raise InvalidAssigneeError()
 

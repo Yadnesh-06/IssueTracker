@@ -82,7 +82,6 @@ def test_create_issue_success(setup_issue_creation):
             db=db,
             data=data,
             reporter_id=reporter_id,
-            access_token="test-token",
             request_id="test-request",
         )
 
@@ -115,10 +114,10 @@ def test_create_issue_allocates_sequential_numbers(
         patch("app.services.issue_service.add_outbox_event"),
     ):
         first = create_issue(
-            db, data, reporter_id, "test-token"
+            db, data, reporter_id
         )
         second = create_issue(
-            db, data, reporter_id, "test-token"
+            db, data, reporter_id
         )
 
     assert first.key == "TEST-1"
@@ -132,7 +131,7 @@ def test_create_issue_for_nonexistent_project(
     db.get = lambda model, entity_id: None
 
     with pytest.raises(ProjectNotFoundError):
-        create_issue(db, data, reporter_id, "test-token")
+        create_issue(db, data, reporter_id)
 
 
 def test_create_issue_with_nonexistent_parent(
@@ -145,7 +144,7 @@ def test_create_issue_with_nonexistent_parent(
     )
 
     with pytest.raises(ParentIssueNotFoundError):
-        create_issue(db, data, reporter_id, "test-token")
+        create_issue(db, data, reporter_id)
 
 
 def test_create_issue_with_invalid_assignee(
@@ -164,7 +163,7 @@ def test_create_issue_with_invalid_assignee(
         ),
         pytest.raises(InvalidAssigneeError),
     ):
-        create_issue(db, data, reporter_id, "test-token")
+        create_issue(db, data, reporter_id)
 
 
 def test_create_issue_rolls_back_when_auth_unavailable(
@@ -183,7 +182,7 @@ def test_create_issue_rolls_back_when_auth_unavailable(
         data = data.model_copy(
             update={"assignee_id": uuid4()}
         )
-        create_issue(db, data, reporter_id, "test-token")
+        create_issue(db, data, reporter_id)
 
     rollback.assert_called_once()
 
@@ -306,7 +305,6 @@ def test_update_issue_persists_changes_and_writes_event(db_session):
                 due_date=date(2026, 3, 14),
             ),
             actor_id=actor_id,
-            access_token="test-token",
             request_id="update-request",
         )
 
@@ -357,7 +355,6 @@ def test_update_issue_supports_every_status_transition(db_session):
                 issue.id,
                 IssuePatch(status=new_status),
                 actor_id=actor_id,
-                access_token="test-token",
             )
 
             assert updated.status == new_status
@@ -374,7 +371,6 @@ def test_update_issue_noop_does_not_write_event_or_change_timestamp(
         issue.id,
         IssuePatch(title=issue.title),
         actor_id=uuid4(),
-        access_token="test-token",
     )
 
     event_count = (
@@ -402,7 +398,6 @@ def test_update_issue_rolls_back_issue_when_event_write_fails(db_session):
             issue_id,
             IssuePatch(title="Should roll back"),
             actor_id=uuid4(),
-            access_token="test-token",
         )
 
     db_session.expire_all()
@@ -432,7 +427,6 @@ def test_update_issue_rejects_invalid_date_range_without_persisting(
             issue.id,
             IssuePatch(start_date=datetime(2026, 1, 21).date()),
             actor_id=uuid4(),
-            access_token="test-token",
         )
 
     db_session.expire_all()
@@ -464,7 +458,6 @@ def test_update_issue_rejects_invalid_assignee_without_persisting(
             issue.id,
             IssuePatch(assignee_id=uuid4()),
             actor_id=uuid4(),
-            access_token="test-token",
         )
 
     db_session.expire_all()

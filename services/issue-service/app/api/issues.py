@@ -2,9 +2,9 @@
 from typing import Annotated, Literal
 from uuid import UUID
 
-from common.auth import CurrentUser, bearer_scheme, get_current_user
+from common.auth import CurrentUser, get_current_user
+from common.exceptions import AppError
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from fastapi.security import HTTPAuthorizationCredentials
 from sqlalchemy.orm import Session
 
 from app.database import get_db
@@ -101,7 +101,6 @@ def _update_issue_response(
     data: IssuePatch | IssueReplace,
     request: Request,
     current_user: CurrentUser,
-    credentials: HTTPAuthorizationCredentials,
     db: Session,
 ) -> IssueDetail:
     if {"project_id", "parent_id"}.intersection(data.model_fields_set):
@@ -119,7 +118,6 @@ def _update_issue_response(
             issue_id=issue_id,
             data=data,
             actor_id=current_user.id,
-            access_token=credentials.credentials,
             request_id=getattr(request.state, "request_id", None),
         )
     except IssueNotFoundError as exc:
@@ -128,12 +126,11 @@ def _update_issue_response(
             detail={"code": "ISSUE_NOT_FOUND", "message": "Issue not found"},
         ) from exc
     except InvalidAssigneeError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail={
-                "code": "INVALID_ASSIGNEE",
-                "message": "Assignee does not exist or is not active",
-            },
+        raise AppError(
+            code="INVALID_ASSIGNEE",
+            message="Assignee is not an active user.",
+            status=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            details={"field": "assignee_id"},
         ) from exc
     except InvalidParentIssueError as exc:
         raise HTTPException(
@@ -155,7 +152,7 @@ def _update_issue_response(
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail={
-                "code": "AUTH_SERVICE_UNAVAILABLE",
+                "code": "DEPENDENCY_UNAVAILABLE",
                 "message": "Unable to validate assignee",
             },
         ) from exc
@@ -175,10 +172,6 @@ def replace_issue_endpoint(
     data: IssueReplace,
     request: Request,
     current_user: Annotated[CurrentUser, Depends(get_current_user)],
-    credentials: Annotated[
-        HTTPAuthorizationCredentials,
-        Depends(bearer_scheme),
-    ],
     db: Annotated[Session, Depends(get_db)],
 ) -> IssueDetail:
     return _update_issue_response(
@@ -186,7 +179,6 @@ def replace_issue_endpoint(
         data,
         request,
         current_user,
-        credentials,
         db,
     )
 
@@ -197,10 +189,6 @@ def patch_issue_endpoint(
     data: IssuePatch,
     request: Request,
     current_user: Annotated[CurrentUser, Depends(get_current_user)],
-    credentials: Annotated[
-        HTTPAuthorizationCredentials,
-        Depends(bearer_scheme),
-    ],
     db: Annotated[Session, Depends(get_db)],
 ) -> IssueDetail:
     return _update_issue_response(
@@ -208,7 +196,6 @@ def patch_issue_endpoint(
         data,
         request,
         current_user,
-        credentials,
         db,
     )
 
@@ -242,10 +229,6 @@ def create_issue_endpoint(
     data: IssueCreate,
     request: Request,
     current_user: Annotated[CurrentUser, Depends(get_current_user)],
-    credentials: Annotated[
-        HTTPAuthorizationCredentials,
-        Depends(bearer_scheme),
-    ],
     db: Annotated[Session, Depends(get_db)],
 ) -> IssueResponse:
     try:
@@ -253,7 +236,6 @@ def create_issue_endpoint(
             db=db,
             data=data,
             reporter_id=current_user.id,
-            access_token=credentials.credentials,
             request_id=getattr(request.state, "request_id", None),
         )
         return issue
@@ -286,19 +268,18 @@ def create_issue_endpoint(
         ) from exc
 
     except InvalidAssigneeError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail={
-                "code": "INVALID_ASSIGNEE",
-                "message": "Assignee does not exist or is not active",
-            },
+        raise AppError(
+            code="INVALID_ASSIGNEE",
+            message="Assignee is not an active user.",
+            status=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            details={"field": "assignee_id"},
         ) from exc
 
     except AuthServiceUnavailableError as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail={
-                "code": "AUTH_SERVICE_UNAVAILABLE",
+                "code": "DEPENDENCY_UNAVAILABLE",
                 "message": "Unable to validate assignee",
             },
         ) from exc
