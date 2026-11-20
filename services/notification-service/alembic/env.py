@@ -2,7 +2,7 @@ import os
 from logging.config import fileConfig
 
 from alembic import context
-from app.models import Base, Recipient, Watcher  # noqa: F401
+from app.models import Base, Notification, ProcessedEvent, Recipient, Watcher  # noqa: F401
 from sqlalchemy import engine_from_config, pool
 
 config = context.config
