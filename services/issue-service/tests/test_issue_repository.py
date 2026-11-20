@@ -14,6 +14,7 @@ from app.repositories.issue_repository import (
     add_outbox_event,
     allocate_issue_number,
     get_issue_by_id,
+    get_issue_subtasks,
 )
 from common.events import build_event
 from sqlalchemy import event as sqlalchemy_event
@@ -84,6 +85,54 @@ def test_add_and_get_issue(db_session):
     assert retrieved_issue is not None
     assert retrieved_issue.key == issue.key
     assert retrieved_issue.title == issue.title
+
+
+def test_get_issue_subtasks_returns_children_in_key_order(db_session):
+    project = create_project(db_session)
+    parent = Issue(
+        project_id=project.id,
+        number=1,
+        key=f"{project.key}-1",
+        type=IssueType.STORY,
+        title="Parent issue",
+        status=IssueStatus.TODO,
+        priority=IssuePriority.NONE,
+        reporter_id=uuid.uuid4(),
+        rank="a0",
+    )
+    db_session.add(parent)
+    db_session.flush()
+
+    later = Issue(
+        project_id=project.id,
+        number=3,
+        key=f"{project.key}-3",
+        type=IssueType.TASK,
+        title="Later subtask",
+        status=IssueStatus.TODO,
+        priority=IssuePriority.NONE,
+        reporter_id=uuid.uuid4(),
+        parent_id=parent.id,
+        rank="a2",
+    )
+    earlier = Issue(
+        project_id=project.id,
+        number=2,
+        key=f"{project.key}-2",
+        type=IssueType.TASK,
+        title="Earlier subtask",
+        status=IssueStatus.TODO,
+        priority=IssuePriority.NONE,
+        reporter_id=uuid.uuid4(),
+        parent_id=parent.id,
+        rank="a1",
+    )
+    db_session.add_all([later, earlier])
+    db_session.flush()
+
+    subtasks = get_issue_subtasks(db_session, parent.id)
+
+    assert [subtask.key for subtask in subtasks] == [earlier.key, later.key]
 
 
 def test_add_outbox_event(db_session):
