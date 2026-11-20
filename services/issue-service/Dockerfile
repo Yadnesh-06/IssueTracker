@@ -17,6 +17,8 @@ COPY shared ./shared
 RUN uv sync --frozen --no-dev --group issue
 
 COPY services/issue-service/app ./app
+COPY services/issue-service/alembic ./alembic
+COPY services/issue-service/alembic.ini .
 
 RUN useradd --create-home appuser && \
     chown -R appuser:appuser /app /opt/venv

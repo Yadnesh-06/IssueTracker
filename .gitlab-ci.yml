@@ -5,14 +5,9 @@ stages:
 
 workflow:
   rules:
-    # Run for Merge Requests
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
-
-    # Run for the default branch
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
     - if: '$CI_COMMIT_BRANCH == "dev"'
-
-    # Don't run for other events
     - when: never
 
 variables:
@@ -25,84 +20,70 @@ cache:
   paths:
     - .cache/uv/
 
-# -------------------------
-# Stage 1: Lint
-# -------------------------
 lint:
   stage: lint
   image: python:3.13-slim
-
   before_script:
     - apt-get update && apt-get install -y --no-install-recommends curl ca-certificates
     - curl -LsSf https://astral.sh/uv/install.sh | env UV_VERSION="$UV_VERSION" sh
     - export PATH="$HOME/.local/bin:$PATH"
     - uv --version
     - uv sync --frozen --only-group dev
-
   script:
     - uv run --frozen --no-sync ruff check services/ shared/
 
-# -------------------------
-# Stage 2: Test
-# -------------------------
 test:
   stage: test
   image: python:3.13-slim
-
   services:
     - name: postgres:17
       alias: postgres
-
   variables:
     POSTGRES_DB: auth_db
     POSTGRES_USER: auth_user
     POSTGRES_PASSWORD: ci_test_password
     AUTH_DB_PASSWORD: ci_test_password
+    ISSUE_DB_PASSWORD: ci_issue_test_password
     AUTH_DB_HOST: postgres
     AUTH_DB_PORT: "5432"
-
+    ISSUE_DB_HOST: postgres
+    ISSUE_DB_PORT: "5432"
+    ISSUE_DB_NAME: issue_db
+    ISSUE_DB_USER: issue_user
+    ISSUE_DATABASE_URL: postgresql+psycopg://issue_user:ci_issue_test_password@postgres:5432/issue_db
   before_script:
-    # Install system dependencies and uv
-    - apt-get update && apt-get install -y --no-install-recommends curl ca-certificates openssl && rm -rf /var/lib/apt/lists/*
+    - apt-get update && apt-get install -y --no-install-recommends curl ca-certificates openssl postgresql-client && rm -rf /var/lib/apt/lists/*
     - curl -LsSf https://astral.sh/uv/install.sh | env UV_VERSION="$UV_VERSION" sh
     - export PATH="$HOME/.local/bin:$PATH"
     - uv --version
-
-    # Generate temporary RSA keys for JWT tests
     - mkdir -p secrets/jwt
     - openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:4096 -out secrets/jwt/private.pem
     - openssl pkey -in secrets/jwt/private.pem -pubout -out secrets/jwt/public.pem
     - chmod 600 secrets/jwt/private.pem
     - chmod 644 secrets/jwt/public.pem
-
-    # Install all application and test dependencies from uv.lock
     - uv sync --frozen --all-groups
-
   script:
-    # Run database migrations
-    - cd services/auth-service && uv run --frozen --no-sync alembic upgrade head
+    - cd services/auth-service && PYTHONPATH=.:../../shared uv run --frozen --no-sync alembic upgrade head
     - cd ../..
+    - PGPASSWORD="$POSTGRES_PASSWORD" psql -h postgres -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "CREATE USER issue_user WITH PASSWORD 'ci_issue_test_password';"
+    - PGPASSWORD="$POSTGRES_PASSWORD" psql -h postgres -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "CREATE DATABASE issue_db OWNER issue_user;"
+    - cd services/issue-service && DATABASE_URL="$ISSUE_DATABASE_URL" PYTHONPATH=.:../../shared uv run --frozen --no-sync alembic upgrade head
+    - cd ../..
+    - PYTHONPATH=services/auth-service:shared uv run --frozen --no-sync python -m pytest -v services/auth-service/tests
+    - DATABASE_URL="$ISSUE_DATABASE_URL" PYTHONPATH=services/issue-service:shared uv run --frozen --no-sync python -m pytest -v services/issue-service/tests
+    - PYTHONPATH=shared uv run --frozen --no-sync python -m pytest -v shared/common/tests
 
-    # Run all tests
-    - uv run --frozen --no-sync python -m pytest -v services/ shared/
-
-# -------------------------
-# Stage 3: Build
-# -------------------------
 build:
   stage: build
   image:
     name: moby/buildkit:rootless
     entrypoint: [""]
-
   variables:
     BUILDKITD_FLAGS: "--oci-worker-no-process-sandbox"
-
   script:
     - |
       for service_dir in services/*-service; do
         [ -d "$service_dir" ] || continue
-
         service_name=$(basename "$service_dir")
         dockerfile="$service_dir/Dockerfile"
 
@@ -125,7 +106,6 @@ build:
           --opt filename="$dockerfile" \
           --output type=oci,dest="$service_dir/$service_name.oci.tar"
       done
-
   artifacts:
     paths:
       - services/*-service/*.oci.tar
