@@ -69,6 +69,10 @@ class InvalidIssueUpdateError(Exception):
     pass
 
 
+class InvalidRankMoveError(Exception):
+    pass
+
+
 class IssueNotReporterError(Exception):
     pass
 
@@ -197,6 +201,94 @@ def list_issues(
         limit=limit,
         offset=offset,
     )
+
+
+def rank_issue(
+    db: Session,
+    issue_id: UUID,
+    *,
+    before_id: UUID | None,
+    after_id: UUID | None,
+) -> Issue:
+    """Move an issue between adjacent project ranks without emitting history."""
+    try:
+        issue = get_issue_by_id(db, issue_id)
+        if issue is None:
+            raise IssueNotFoundError()
+
+        # Serialize rank allocation and rebalancing with issue creation.
+        db.scalar(
+            select(Project)
+            .where(Project.id == issue.project_id)
+            .with_for_update()
+        )
+        project_issues = db.scalars(
+            select(Issue)
+            .where(Issue.project_id == issue.project_id)
+            .order_by(Issue.rank, Issue.id)
+            .with_for_update()
+        ).all()
+        current = next((row for row in project_issues if row.id == issue_id), None)
+        if current is None:
+            raise IssueNotFoundError()
+
+        if (
+            before_id == issue_id
+            or after_id == issue_id
+            or (before_id is not None and before_id == after_id)
+        ):
+            raise InvalidRankMoveError("A rank neighbor must be a different issue")
+
+        remaining = [row for row in project_issues if row.id != issue_id]
+        indexes = {row.id: index for index, row in enumerate(remaining)}
+        if (before_id is not None and before_id not in indexes) or (
+            after_id is not None and after_id not in indexes
+        ):
+            raise InvalidRankMoveError(
+                "Rank neighbors must belong to the same project"
+            )
+
+        if before_id is not None and after_id is not None:
+            if indexes[before_id] != indexes[after_id] + 1:
+                raise InvalidRankMoveError("Rank neighbors must be adjacent")
+        elif before_id is not None and indexes[before_id] != 0:
+            raise InvalidRankMoveError(
+                "before_id must be the first issue when after_id is omitted"
+            )
+        elif after_id is not None and indexes[after_id] != len(remaining) - 1:
+            raise InvalidRankMoveError(
+                "after_id must be the last issue when before_id is omitted"
+            )
+
+        def neighbor_ranks() -> tuple[str | None, str | None]:
+            lower_rank = next(
+                (row.rank for row in remaining if row.id == after_id), None
+            )
+            upper_rank = next(
+                (row.rank for row in remaining if row.id == before_id), None
+            )
+            if before_id is None and after_id is None and remaining:
+                lower_rank = remaining[-1].rank
+            return lower_rank, upper_rank
+
+        lower_rank, upper_rank = neighbor_ranks()
+        try:
+            new_rank = rank_between(lower_rank, upper_rank)
+        except RankSpaceExhaustedError:
+            new_ranks = rebalance_ranks(len(remaining))
+            for row, rank in zip(remaining, new_ranks, strict=True):
+                row.rank = rank
+            db.flush()
+            lower_rank, upper_rank = neighbor_ranks()
+            new_rank = rank_between(lower_rank, upper_rank)
+
+        current.rank = new_rank
+        db.commit()
+        db.refresh(current)
+        return current
+    except Exception:
+        db.rollback()
+        raise
 
 
 def update_issue(

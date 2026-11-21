@@ -35,6 +35,21 @@ export interface IssueFilter {
   sprint?: string
 }
 
+export interface RankNeighbors {
+  before_id: string | null
+  after_id: string | null
+}
+
+export function rankIssue(
+  issueId: string,
+  neighbors: RankNeighbors,
+): Promise<{ id: string; rank: string }> {
+  return apiFetch<{ id: string; rank: string }>(
+    `/api/issues/${issueId}/rank`,
+    { method: 'PATCH', body: JSON.stringify(neighbors) },
+  )
+}
+
 export async function getProjectIssues({
   projectId,
   sprint,

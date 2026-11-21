@@ -21,6 +21,8 @@ from app.schemas.issue import (
     IssueDetail,
     IssueListResponse,
     IssuePatch,
+    IssueRankResponse,
+    IssueRankUpdate,
     IssueReplace,
     IssueResponse,
 )
@@ -29,6 +31,7 @@ from app.services.issue_service import (
     InvalidAssigneeError,
     InvalidIssueUpdateError,
     InvalidParentIssueError,
+    InvalidRankMoveError,
     InvalidSprintAssignmentError,
     IssueHasSubtasksError,
     IssueNotFoundError,
@@ -39,10 +42,39 @@ from app.services.issue_service import (
     delete_issue,
     get_issue_details,
     list_issues,
+    rank_issue,
     update_issue,
 )
 
 router = APIRouter(prefix="/issues", tags=["Issues"])
+
+
+@router.patch("/{issue_id}/rank", response_model=IssueRankResponse)
+def rank_issue_endpoint(
+    issue_id: UUID,
+    data: IssueRankUpdate,
+    _current_user: Annotated[CurrentUser, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+) -> IssueRankResponse:
+    try:
+        issue = rank_issue(
+            db,
+            issue_id,
+            before_id=data.before_id,
+            after_id=data.after_id,
+        )
+    except IssueNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"code": "ISSUE_NOT_FOUND", "message": "Issue not found"},
+        ) from exc
+    except InvalidRankMoveError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail={"code": "INVALID_RANK_MOVE", "message": str(exc)},
+        ) from exc
+
+    return IssueRankResponse(id=issue.id, rank=issue.rank)
 
 
 @router.get("", response_model=IssueListResponse)
