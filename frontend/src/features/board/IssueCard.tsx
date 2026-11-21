@@ -12,9 +12,23 @@ interface IssueCardProps {
   issue: IssueListItem
   assigneeName?: string
   compact?: boolean
+  onMoveUp?: () => void
+  onMoveDown?: () => void
+  moveUpDisabled?: boolean
+  moveDownDisabled?: boolean
+  isMoving?: boolean
 }
 
-export function IssueCard({ issue, assigneeName, compact = false }: IssueCardProps) {
+export function IssueCard({
+  issue,
+  assigneeName,
+  compact = false,
+  onMoveUp,
+  onMoveDown,
+  moveUpDisabled = false,
+  moveDownDisabled = false,
+  isMoving = false,
+}: IssueCardProps) {
   const typeLabel = issue.type === 'bug' ? 'Bug' : issue.type === 'story' ? 'Story' : 'Task'
   const initials = assigneeName
     ?.split(' ')
@@ -54,6 +68,28 @@ export function IssueCard({ issue, assigneeName, compact = false }: IssueCardPro
           <span className="assignee-unassigned">Unassigned</span>
         )}
       </div>
+      {(onMoveUp || onMoveDown) && (
+        <div className="issue-card-rank-controls" aria-label={`Reorder ${issue.key}`}>
+          <button
+            type="button"
+            aria-label={`Move ${issue.key} up`}
+            title="Move up"
+            disabled={!onMoveUp || moveUpDisabled || isMoving}
+            onClick={onMoveUp}
+          >
+            ↑
+          </button>
+          <button
+            type="button"
+            aria-label={`Move ${issue.key} down`}
+            title="Move down"
+            disabled={!onMoveDown || moveDownDisabled || isMoving}
+            onClick={onMoveDown}
+          >
+            ↓
+          </button>
+        </div>
+      )}
       <span className="sr-only">Status: {statusLabels[issue.status]}</span>
     </article>
   )

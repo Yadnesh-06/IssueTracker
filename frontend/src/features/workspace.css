@@ -573,6 +573,50 @@ body {
   white-space: nowrap;
 }
 
+.issue-card-rank-controls {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  align-self: flex-end;
+  margin-top: -0.3rem;
+}
+
+.issue-card-compact .issue-card-rank-controls {
+  flex: 0 0 auto;
+  align-self: center;
+  margin: 0 0 0 0.1rem;
+}
+
+.issue-card-rank-controls button {
+  display: inline-grid;
+  width: 27px;
+  height: 25px;
+  place-items: center;
+  border: 1px solid #e7e9f0;
+  border-radius: 7px;
+  background: white;
+  color: #737d91;
+  cursor: pointer;
+  font-size: 0.9rem;
+  line-height: 1;
+}
+
+.issue-card-rank-controls button:hover:not(:disabled) {
+  border-color: #d7daf5;
+  background: #f3f4ff;
+  color: #545fda;
+}
+
+.issue-card-rank-controls button:focus-visible {
+  outline: 2px solid #6973e7;
+  outline-offset: 2px;
+}
+
+.issue-card-rank-controls button:disabled {
+  color: #c2c7d0;
+  cursor: not-allowed;
+}
+
 .sprint-list {
   display: grid;
   gap: 0.7rem;
@@ -915,6 +959,10 @@ body {
 
   .issue-card-compact .issue-parent-label {
     min-width: 0;
+  }
+
+  .issue-card-compact .issue-card-rank-controls {
+    align-self: flex-end;
   }
 
   .sprint-panel > summary {

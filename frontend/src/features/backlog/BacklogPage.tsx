@@ -7,6 +7,8 @@ import { IssueCard } from '../board/IssueCard'
 import { ProjectWorkspace } from '../projects/ProjectWorkspace'
 import { useAssigneeNames } from '../projects/useAssigneeNames'
 import { useProject } from '../projects/useProject'
+import { getRankNeighbors } from '../board/rankNeighbors'
+import { useRankIssue } from '../board/useRankIssue'
 
 function formatSprintDates(start: string | null, end: string | null) {
   if (!start && !end) return 'Dates not set'
@@ -57,6 +59,20 @@ export function BacklogPage() {
   const assignees = useAssigneeNames(
     allIssues.flatMap((issue) => (issue.assignee_id ? [issue.assignee_id] : [])),
   )
+  const rankMutation = useRankIssue(projectId)
+  const rankIndexReady =
+    backlogQuery.isSuccess &&
+    sprintsQuery.isSuccess &&
+    sprintIssueQueries.every((query) => query.isSuccess)
+
+  function moveIssue(
+    issueId: string,
+    targetId: string,
+    placement: 'before' | 'after',
+  ) {
+    const neighbors = getRankNeighbors(allIssues, issueId, targetId, placement)
+    if (neighbors) rankMutation.mutate({ issueId, ...neighbors })
+  }
 
   if (projectQuery.isPending) return <ProjectLoadingState message="Loading project…" />
   if (projectQuery.isError) return <ProjectLoadingState message="We couldn’t load this project." isError />
@@ -81,6 +97,9 @@ export function BacklogPage() {
           Some project work could not be loaded. Refresh to try again.
         </div>
       )}
+      {rankMutation.isError && (
+        <div className="workspace-inline-error" role="alert">The issue order couldn’t be updated. It has been refreshed to the saved order.</div>
+      )}
 
       <section className="backlog-section" aria-labelledby="backlog-issues-title">
         <div className="section-heading-row">
@@ -95,8 +114,18 @@ export function BacklogPage() {
           <div className="workspace-subtle-state" role="status">Loading backlog…</div>
         ) : backlogQuery.data?.length ? (
           <div className="backlog-issue-list">
-            {backlogQuery.data.map((issue) => (
-              <IssueCard key={issue.id} issue={issue} assigneeName={assignees.nameOf(issue.assignee_id) ?? undefined} compact />
+            {backlogQuery.data.map((issue, index) => (
+              <IssueCard
+                key={issue.id}
+                issue={issue}
+                assigneeName={assignees.nameOf(issue.assignee_id) ?? undefined}
+                compact
+                onMoveUp={index > 0 ? () => moveIssue(issue.id, backlogQuery.data[index - 1].id, 'before') : undefined}
+                onMoveDown={index < backlogQuery.data.length - 1 ? () => moveIssue(issue.id, backlogQuery.data[index + 1].id, 'after') : undefined}
+                moveUpDisabled={!rankIndexReady}
+                moveDownDisabled={!rankIndexReady}
+                isMoving={rankMutation.isPending}
+              />
             ))}
           </div>
         ) : (
@@ -141,8 +170,18 @@ export function BacklogPage() {
                       <div className="workspace-subtle-state" role="status">Loading sprint issues…</div>
                     ) : issues.length ? (
                       <div className="backlog-issue-list">
-                        {issues.map((issue) => (
-                          <IssueCard key={issue.id} issue={issue} assigneeName={assignees.nameOf(issue.assignee_id) ?? undefined} compact />
+                        {issues.map((issue, issueIndex) => (
+                          <IssueCard
+                            key={issue.id}
+                            issue={issue}
+                            assigneeName={assignees.nameOf(issue.assignee_id) ?? undefined}
+                            compact
+                            onMoveUp={issueIndex > 0 ? () => moveIssue(issue.id, issues[issueIndex - 1].id, 'before') : undefined}
+                            onMoveDown={issueIndex < issues.length - 1 ? () => moveIssue(issue.id, issues[issueIndex + 1].id, 'after') : undefined}
+                            moveUpDisabled={!rankIndexReady}
+                            moveDownDisabled={!rankIndexReady}
+                            isMoving={rankMutation.isPending}
+                          />
                         ))}
                       </div>
                     ) : (

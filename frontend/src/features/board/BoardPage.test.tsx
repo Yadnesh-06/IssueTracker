@@ -1,16 +1,16 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { getProjectIssues } from '../../api/issues'
+import { getProjectIssues, rankIssue } from '../../api/issues'
 import { getProjectSprints } from '../../api/sprints'
 import { getProjects } from '../../api/projects'
 import { getUsersByIds } from '../../api/users'
 import { BacklogPage } from '../backlog/BacklogPage'
 import { BoardPage } from './BoardPage'
 
-vi.mock('../../api/issues', () => ({ getProjectIssues: vi.fn() }))
+vi.mock('../../api/issues', () => ({ getProjectIssues: vi.fn(), rankIssue: vi.fn() }))
 vi.mock('../../api/sprints', () => ({ getProjectSprints: vi.fn() }))
 vi.mock('../../api/projects', () => ({ getProjects: vi.fn() }))
 vi.mock('../../api/users', () => ({ getUsersByIds: vi.fn() }))
@@ -67,6 +67,14 @@ const subtask = {
   rank: 'a1',
 }
 
+const todoSibling = {
+  ...todoIssue,
+  id: 'issue-3',
+  key: 'TEAM-3',
+  title: 'Write follow-up notes',
+  rank: 'a2',
+}
+
 function renderPage(path: 'board' | 'backlog') {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: 0 } },
@@ -93,9 +101,10 @@ describe('project board and backlog', () => {
     vi.mocked(getProjectSprints).mockResolvedValue({ items: [activeSprint] })
     vi.mocked(getProjectIssues).mockImplementation(async ({ sprint }) => {
       if (sprint === 'none') return []
-      if (sprint === activeSprint.id || sprint === 'active') return [todoIssue, subtask]
-      return [todoIssue, subtask]
+      if (sprint === activeSprint.id || sprint === 'active') return [todoIssue, todoSibling, subtask]
+      return [todoIssue, todoSibling, subtask]
     })
+    vi.mocked(rankIssue).mockImplementation(async (issueId) => ({ id: issueId, rank: 'a1' }))
     vi.mocked(getUsersByIds).mockResolvedValue([
       { id: 'user-2', username: 'alex', display_name: 'Alex Rivera', status: 'active' },
     ])
@@ -123,6 +132,20 @@ describe('project board and backlog', () => {
     expect(await screen.findByRole('heading', { name: 'Alex Rivera' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Unassigned' })).toBeInTheDocument()
     expect(screen.getByRole('region', { name: 'Alex Rivera, To Do' })).toBeInTheDocument()
+  })
+
+  it('reorders board issues through adjacent rank neighbors', async () => {
+    renderPage('board')
+    await screen.findByRole('heading', { name: 'Review the sprint plan' })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Move TEAM-1 down' }))
+
+    await waitFor(() => {
+      expect(rankIssue).toHaveBeenCalledWith(
+        todoIssue.id,
+        { after_id: todoSibling.id, before_id: null },
+      )
+    })
   })
 
   it('shows backlog issues and sprint sections from the selected project', async () => {

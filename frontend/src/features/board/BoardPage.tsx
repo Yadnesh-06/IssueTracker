@@ -8,6 +8,8 @@ import { ProjectWorkspace } from '../projects/ProjectWorkspace'
 import { useAssigneeNames } from '../projects/useAssigneeNames'
 import { useProject } from '../projects/useProject'
 import { IssueCard } from './IssueCard'
+import { getRankNeighbors } from './rankNeighbors'
+import { useRankIssue } from './useRankIssue'
 
 const columns: { status: IssueStatus; title: string; color: string }[] = [
   { status: 'todo', title: 'To Do', color: 'todo' },
@@ -28,7 +30,9 @@ function IssuePageState({ message, isError = false }: { message: string; isError
 }
 
 function byRank(issues: IssueListItem[]) {
-  return [...issues].sort((left, right) => left.rank.localeCompare(right.rank))
+  return [...issues].sort((left, right) =>
+    left.rank < right.rank ? -1 : left.rank > right.rank ? 1 : 0,
+  )
 }
 
 export function BoardPage() {
@@ -45,12 +49,18 @@ export function BoardPage() {
   const [scope, setScope] = useState('active')
   const effectiveScope = scope === 'active' && !activeSprint ? 'all' : scope
   const sprintFilter = effectiveScope === 'all' ? undefined : effectiveScope
+  const allIssuesQuery = useQuery({
+    queryKey: ['issues', { project: projectId, sprint: 'all' }],
+    queryFn: () => getProjectIssues({ projectId: projectId! }),
+    enabled: Boolean(project),
+  })
   const issuesQuery = useQuery({
     queryKey: ['issues', { project: projectId, sprint: sprintFilter ?? 'all' }],
     queryFn: () => getProjectIssues({ projectId: projectId!, sprint: sprintFilter }),
     enabled: Boolean(project) && !sprintsQuery.isPending,
   })
   const issues = issuesQuery.data ?? EMPTY_ISSUES
+  const rankMutation = useRankIssue(projectId)
   const [groupBy, setGroupBy] = useState<'none' | 'assignee'>('none')
   const assignees = useAssigneeNames(
     issues.flatMap((issue) => (issue.assignee_id ? [issue.assignee_id] : [])),
@@ -83,6 +93,20 @@ export function BoardPage() {
         return left.label.localeCompare(right.label)
       })
   }, [assignees, groupBy, issues])
+
+  function moveIssue(
+    issueId: string,
+    targetId: string,
+    placement: 'before' | 'after',
+  ) {
+    const neighbors = getRankNeighbors(
+      allIssuesQuery.data ?? EMPTY_ISSUES,
+      issueId,
+      targetId,
+      placement,
+    )
+    if (neighbors) rankMutation.mutate({ issueId, ...neighbors })
+  }
 
   if (projectQuery.isPending) return <IssuePageState message="Loading project…" />
   if (projectQuery.isError) return <IssuePageState message="We couldn’t load this project." isError />
@@ -123,6 +147,9 @@ export function BoardPage() {
       {issuesQuery.isError && (
         <div className="workspace-inline-error" role="alert">We couldn’t load board issues. Refresh to try again.</div>
       )}
+      {rankMutation.isError && (
+        <div className="workspace-inline-error" role="alert">The issue order couldn’t be updated. It has been refreshed to the saved order.</div>
+      )}
       {issuesQuery.isPending ? (
         <div className="workspace-state board-loading" role="status">Loading board issues…</div>
       ) : !issuesQuery.isError && (
@@ -147,8 +174,17 @@ export function BoardPage() {
                         <span className="board-column-count">{columnIssues.length}</span>
                       </div>
                       <div className="board-column-cards">
-                        {columnIssues.map((issue) => (
-                          <IssueCard key={issue.id} issue={issue} assigneeName={assignees.nameOf(issue.assignee_id) ?? undefined} />
+                        {columnIssues.map((issue, index) => (
+                          <IssueCard
+                            key={issue.id}
+                            issue={issue}
+                            assigneeName={assignees.nameOf(issue.assignee_id) ?? undefined}
+                            onMoveUp={index > 0 ? () => moveIssue(issue.id, columnIssues[index - 1].id, 'before') : undefined}
+                            onMoveDown={index < columnIssues.length - 1 ? () => moveIssue(issue.id, columnIssues[index + 1].id, 'after') : undefined}
+                            moveUpDisabled={allIssuesQuery.isPending}
+                            moveDownDisabled={allIssuesQuery.isPending}
+                            isMoving={rankMutation.isPending}
+                          />
                         ))}
                         {columnIssues.length === 0 && <p className="board-column-empty">No issues</p>}
                       </div>
@@ -169,8 +205,17 @@ export function BoardPage() {
                       <span className="board-column-count">{columnIssues.length}</span>
                     </div>
                     <div className="board-column-cards">
-                      {columnIssues.map((issue) => (
-                        <IssueCard key={issue.id} issue={issue} assigneeName={assignees.nameOf(issue.assignee_id) ?? undefined} />
+                      {columnIssues.map((issue, index) => (
+                        <IssueCard
+                          key={issue.id}
+                          issue={issue}
+                          assigneeName={assignees.nameOf(issue.assignee_id) ?? undefined}
+                          onMoveUp={index > 0 ? () => moveIssue(issue.id, columnIssues[index - 1].id, 'before') : undefined}
+                          onMoveDown={index < columnIssues.length - 1 ? () => moveIssue(issue.id, columnIssues[index + 1].id, 'after') : undefined}
+                          moveUpDisabled={allIssuesQuery.isPending}
+                          moveDownDisabled={allIssuesQuery.isPending}
+                          isMoving={rankMutation.isPending}
+                        />
                       ))}
                       {columnIssues.length === 0 && <p className="board-column-empty">No issues</p>}
                     </div>
