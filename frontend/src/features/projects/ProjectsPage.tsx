@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState, type SubmitEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
-import { createProject, listProjects, type Project } from '../../api/projects'
+import { createProject, type Project } from '../../api/projects'
 import { WorkError } from '../../components/WorkError'
 
-const pageSize = 20
+import { projectPageQuery, projectPageSize as pageSize } from './projectQueries'
 
 function CreateProjectDialog({ close, onCreated }: { close: () => void; onCreated: (project: Project) => void }) {
   const dialog = useRef<HTMLDialogElement>(null)
@@ -62,10 +62,7 @@ export function ProjectsPage() {
   const [offset, setOffset] = useState(0)
   const [creating, setCreating] = useState(false)
   const [created, setCreated] = useState<Project>()
-  const { data, isPending, error, refetch } = useQuery({
-    queryKey: ['projects', offset],
-    queryFn: ({ signal }) => listProjects(pageSize + 1, offset, signal),
-  })
+  const { data, isPending, error, refetch } = useQuery(projectPageQuery(offset))
 
   function onCreated(project: Project) {
     void queryClient.invalidateQueries({ queryKey: ['projects'] })
