@@ -27,11 +27,16 @@ beforeEach(() => {
     configurable: true,
     value(this: HTMLDialogElement) { this.open = true },
   })
+  Object.defineProperty(HTMLDialogElement.prototype, 'close', {
+    configurable: true,
+    value(this: HTMLDialogElement) { this.open = false },
+  })
 })
 
 afterEach(() => {
   cleanup()
   Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal')
+  Reflect.deleteProperty(HTMLDialogElement.prototype, 'close')
 })
 
 it('links projects to their issues and handles validation, duplicates, and successful creation', async () => {
@@ -52,8 +57,8 @@ it('links projects to their issues and handles validation, duplicates, and succe
   expect(dialog.getByRole('alert')).toHaveTextContent('uppercase English letters')
   expect(createProject).not.toHaveBeenCalled()
 
-  fireEvent.change(dialog.getByLabelText('Project name'), { target: { value: 'Work' } })
-  fireEvent.change(dialog.getByLabelText('Project key'), { target: { value: 'WORK' } })
+  fireEvent.change(dialog.getByRole('textbox', { name: 'Project name' }), { target: { value: 'Work' } })
+  fireEvent.change(dialog.getByRole('textbox', { name: 'Project key' }), { target: { value: 'WORK' } })
   fireEvent.click(submit)
   expect(await dialog.findByRole('alert')).toHaveTextContent('Key is already taken.')
   fireEvent.click(submit)
@@ -67,4 +72,17 @@ it('shows a loading failure and can retry to an empty result', async () => {
   expect(await screen.findByRole('alert')).toHaveTextContent('Unable to load projects.')
   fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
   expect(await screen.findByText('No projects found.')).toBeInTheDocument()
+})
+
+
+it('focuses the project name and restores focus when the dialog is dismissed', async () => {
+  vi.mocked(listProjects).mockResolvedValue([project])
+  renderProjects()
+  const trigger = screen.getByRole('button', { name: 'Create project' })
+  fireEvent.click(trigger)
+  const dialog = within(screen.getByRole('dialog'))
+  expect(dialog.getByRole('textbox', { name: 'Project name' })).toHaveFocus()
+  fireEvent.click(dialog.getByRole('button', { name: 'Cancel' }))
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  expect(trigger).toHaveFocus()
 })

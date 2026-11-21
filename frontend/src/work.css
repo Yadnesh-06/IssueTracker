@@ -193,3 +193,41 @@
 @media (max-width: 25rem) {
   .work-header .work-account { display: none; }
 }
+
+
+.work-heading-description { margin-top: .55rem; color: var(--work-muted); font-size: .94rem; }
+.work-state { padding: 2rem 1.25rem; text-align: center; color: var(--work-muted); }
+.work-state h2 { color: var(--work-text); }
+.work-state button { margin-top: .5rem; }
+.work-project-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 16rem), 1fr)); gap: var(--work-gap); }
+.work-project-grid > li { min-width: 0; }
+.work-app .work-project-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 1.25rem;
+  min-height: 9.35rem;
+  height: 100%;
+  border: 1px solid var(--work-border);
+  border-radius: var(--work-radius);
+  padding: 1.25rem;
+  background: var(--work-surface);
+  box-shadow: var(--work-shadow);
+  color: var(--work-text);
+  text-decoration: none;
+}
+.work-app .work-project-card:hover { border-color: #829bd8; box-shadow: 0 3px 12px rgb(32 60 114 / 10%); }
+.work-project-card-heading { display: flex; align-items: flex-start; gap: .8rem; }
+.work-project-card-heading h2 { margin: 0 0 .15rem; line-height: 1.35; overflow-wrap: anywhere; }
+.work-project-card-link { border-top: 1px solid var(--work-border); padding-top: .65rem; display: flex; justify-content: space-between; color: var(--work-primary); font-size: .84rem; font-weight: 700; }
+.work-dialog { padding: 0; box-shadow: 0 22px 70px rgb(18 33 66 / 26%); }
+.work-dialog-heading { display: flex; justify-content: space-between; align-items: center; gap: .75rem; padding: 1.15rem 1.4rem .75rem; }
+.work-dialog-heading h2 { font-size: 1.35rem; margin: 0; }
+.work-app .work-dialog-close { font-size: 1.25rem; min-width: 2.5rem; padding: .2rem; }
+.work-dialog .work-form { gap: 0; }
+.work-dialog-body { display: grid; gap: .85rem; padding: 0 1.4rem 1.3rem; }
+.work-dialog .work-error { margin: 0; }
+.work-dialog-actions { justify-content: flex-end; padding: .85rem 1.4rem; border-top: 1px solid var(--work-border); background: var(--work-bg); }
+.work-field-help { color: var(--work-muted); font-size: .8rem; }
+.work-required, .work-app [aria-invalid="true"] { color: #93212b; }
+.work-app [aria-invalid="true"] { border-color: #bc4551; }
