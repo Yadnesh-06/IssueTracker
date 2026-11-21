@@ -1,0 +1,747 @@
+
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from types import SimpleNamespace
+from unittest.mock import patch
+from uuid import uuid4
+
+import pytest
+from app.database import get_db
+from app.main import app
+from app.models import Issue, IssuePriority, IssueStatus, IssueType, Project
+from app.services.auth_client import AuthServiceUnavailableError
+from app.services.issue_service import (
+    InvalidAssigneeError,
+    InvalidParentIssueError,
+    IssueNotFoundError,
+    ParentIssueNotFoundError,
+    ProjectNotFoundError,
+)
+from common.auth import CurrentUser, get_current_user
+from fastapi.testclient import TestClient
+
+
+def authenticate_client(client):
+    user = CurrentUser(
+        id=uuid4(),
+        username="issue_test_user",
+    )
+    app.dependency_overrides[get_current_user] = lambda: user
+    return user
+
+
+def auth_headers():
+    return {"Authorization": "Bearer test-access-token"}
+
+
+@pytest.fixture
+def stateless_client():
+    def override_get_db():
+        yield None
+
+    app.dependency_overrides[get_db] = override_get_db
+
+    try:
+        with TestClient(app, raise_server_exceptions=False) as test_client:
+            yield test_client
+    finally:
+        app.dependency_overrides.clear()
+
+
+def make_issue(reporter_id):
+    now = datetime.now(UTC)
+
+    return SimpleNamespace(
+        id=uuid4(),
+        project_id=uuid4(),
+        number=1,
+        key="TEST-1",
+        type=IssueType.TASK,
+        title="Test issue",
+        description=None,
+        status=IssueStatus.TODO,
+        priority=IssuePriority.NONE,
+        reporter_id=reporter_id,
+        assignee_id=None,
+        parent_id=None,
+        labels=[],
+        story_points=Decimal(3),
+        start_date=None,
+        due_date=None,
+        rank="000000000001",
+        created_at=now,
+        updated_at=now,
+        parent_key=None,
+        subtasks=[],
+    )
+
+
+@pytest.fixture
+def issue_list_data(db_session):
+    def project_key():
+        suffix = "".join(
+            chr(ord("A") + int(char, 16))
+            for char in uuid4().hex[:6]
+        )
+        return f"P{suffix}"
+
+    project = Project(
+        key=project_key(),
+        name="Issue list project",
+        issue_counter=3,
+    )
+    other_project = Project(
+        key=project_key(),
+        name="Other issue list project",
+        issue_counter=1,
+    )
+    db_session.add_all([project, other_project])
+    db_session.flush()
+
+    reporter_id = uuid4()
+    assignee_id = uuid4()
+    created_at = datetime(2026, 1, 1, tzinfo=UTC)
+    parent = Issue(
+        project_id=project.id,
+        number=1,
+        key=f"{project.key}-1",
+        type=IssueType.TASK,
+        title="Parent Search task",
+        status=IssueStatus.TODO,
+        priority=IssuePriority.LOW,
+        reporter_id=reporter_id,
+        labels=["api"],
+        rank="a0",
+        created_at=created_at,
+    )
+    db_session.add(parent)
+    db_session.flush()
+
+    unassigned = Issue(
+        project_id=project.id,
+        number=2,
+        key=f"{project.key}-2",
+        type=IssueType.TASK,
+        title="Search docs",
+        status=IssueStatus.TODO,
+        priority=IssuePriority.MEDIUM,
+        reporter_id=reporter_id,
+        parent_id=parent.id,
+        labels=["api", "urgent"],
+        rank="a1",
+        created_at=created_at + timedelta(days=1),
+    )
+    assigned = Issue(
+        project_id=project.id,
+        number=3,
+        key=f"{project.key}-3",
+        type=IssueType.BUG,
+        title="Search failure",
+        status=IssueStatus.DONE,
+        priority=IssuePriority.HIGH,
+        reporter_id=reporter_id,
+        assignee_id=assignee_id,
+        parent_id=parent.id,
+        labels=["api"],
+        rank="a2",
+        created_at=created_at + timedelta(days=2),
+    )
+    other = Issue(
+        project_id=other_project.id,
+        number=1,
+        key=f"{other_project.key}-1",
+        type=IssueType.TASK,
+        title="Search docs in another project",
+        status=IssueStatus.TODO,
+        priority=IssuePriority.MEDIUM,
+        reporter_id=reporter_id,
+        labels=["api"],
+        rank="a0",
+        created_at=created_at + timedelta(days=3),
+    )
+    db_session.add_all([unassigned, assigned, other])
+    db_session.flush()
+
+    return {
+        "project": project,
+        "parent": parent,
+        "unassigned": unassigned,
+        "assigned": assigned,
+        "assignee_id": assignee_id,
+    }
+
+
+def test_create_issue_returns_201(client):
+    user = authenticate_client(client)
+    issue = make_issue(user.id)
+
+    with patch(
+        "app.api.issues.create_issue",
+        return_value=issue,
+    ) as create_issue_mock:
+        response = client.post(
+            "/api/issues",
+            headers=auth_headers(),
+            json={
+                "project_id": str(issue.project_id),
+                "type": "task",
+                "title": "Test issue",
+            },
+        )
+
+    assert response.status_code == 201
+    assert response.json()["key"] == "TEST-1"
+    assert response.json()["number"] == 1
+
+    create_issue_mock.assert_called_once()
+    assert (
+        create_issue_mock.call_args.kwargs["reporter_id"]
+        == user.id
+    )
+
+
+def test_get_issue_returns_details(stateless_client):
+    authenticate_client(stateless_client)
+    issue = make_issue(uuid4())
+    issue.parent_key = "PARENT-1"
+    issue.subtasks = [
+        SimpleNamespace(
+            id=uuid4(),
+            key="TEST-2",
+            title="Subtask",
+            status=IssueStatus.IN_PROGRESS,
+            assignee_id=uuid4(),
+            type=IssueType.TASK,
+        )
+    ]
+
+    with patch(
+        "app.api.issues.get_issue_details",
+        return_value=issue,
+    ) as get_issue_mock:
+        response = stateless_client.get(
+            f"/api/issues/{issue.id}",
+            headers=auth_headers(),
+        )
+
+    assert response.status_code == 200
+    assert response.json()["id"] == str(issue.id)
+    assert response.json()["parent_key"] == "PARENT-1"
+    assert response.json()["subtasks"][0]["key"] == "TEST-2"
+    assert "sprint_id" not in response.json()
+    assert "number" not in response.json()
+    get_issue_mock.assert_called_once()
+
+
+def test_get_issue_without_authentication_returns_401(stateless_client):
+    response = stateless_client.get(f"/api/issues/{uuid4()}")
+
+    assert response.status_code == 401
+
+
+def test_get_issue_for_nonexistent_id_returns_404(stateless_client):
+    authenticate_client(stateless_client)
+
+    with patch("app.api.issues.get_issue_details", return_value=None):
+        response = stateless_client.get(
+            f"/api/issues/{uuid4()}",
+            headers=auth_headers(),
+        )
+
+    assert response.status_code == 404
+    assert response.json()["code"] == "ISSUE_NOT_FOUND"
+
+
+def test_internal_issue_lookup_returns_activity_metadata(
+    client,
+    issue_list_data,
+):
+    authenticate_client(client)
+    issue = issue_list_data["unassigned"]
+
+    response = client.get(
+        f"/internal/issues/{issue.id}",
+        headers=auth_headers(),
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "id": str(issue.id),
+        "project_id": str(issue.project_id),
+        "key": issue.key,
+        "title": issue.title,
+        "type": "task",
+        "status": "todo",
+        "priority": "medium",
+        "assignee_id": None,
+        "parent_id": str(issue.parent_id),
+    }
+
+
+def test_internal_issue_lookup_requires_authentication(stateless_client):
+    response = stateless_client.get(f"/internal/issues/{uuid4()}")
+
+    assert response.status_code == 401
+
+
+def test_internal_issue_lookup_returns_404_for_unknown_issue(
+    client,
+):
+    authenticate_client(client)
+
+    response = client.get(
+        f"/internal/issues/{uuid4()}",
+        headers=auth_headers(),
+    )
+
+    assert response.status_code == 404
+    assert response.json()["code"] == "ISSUE_NOT_FOUND"
+
+
+def test_internal_issue_lookup_rejects_malformed_uuid(stateless_client):
+    authenticate_client(stateless_client)
+
+    response = stateless_client.get(
+        "/internal/issues/not-a-uuid",
+        headers=auth_headers(),
+    )
+
+    assert response.status_code == 422
+
+
+def test_get_issue_with_malformed_uuid_returns_422(stateless_client):
+    authenticate_client(stateless_client)
+
+    response = stateless_client.get(
+        "/api/issues/not-a-uuid",
+        headers=auth_headers(),
+    )
+
+    assert response.status_code == 422
+
+
+def test_list_issues_returns_snake_case_page_with_parent_key(
+    client,
+    issue_list_data,
+):
+    authenticate_client(client)
+    project = issue_list_data["project"]
+
+    response = client.get(
+        "/api/issues",
+        headers=auth_headers(),
+        params={
+            "project": str(project.id),
+            "order": "rank",
+            "limit": 1,
+            "offset": 1,
+        },
+    )
+
+    assert response.status_code == 200
+    data = response.json()
+    assert set(data) == {"items", "total", "limit", "offset"}
+    assert data["total"] == 3
+    assert data["limit"] == 1
+    assert data["offset"] == 1
+    assert len(data["items"]) == 1
+
+    item = data["items"][0]
+    assert item["id"] == str(issue_list_data["unassigned"].id)
+    assert item["parent_key"] == issue_list_data["parent"].key
+    assert "assignee_id" in item
+    assert "assigneeId" not in item
+    assert "sprint_id" not in item
+
+
+def test_list_issues_default_order_and_maximum_limit(
+    client,
+    issue_list_data,
+):
+    authenticate_client(client)
+    project = issue_list_data["project"]
+
+    response = client.get(
+        "/api/issues",
+        headers=auth_headers(),
+        params={"project": str(project.id), "limit": 100},
+    )
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["limit"] == 100
+    assert data["offset"] == 0
+    assert data["total"] == 3
+    assert [item["id"] for item in data["items"]] == [
+        str(issue_list_data["assigned"].id),
+        str(issue_list_data["unassigned"].id),
+        str(issue_list_data["parent"].id),
+    ]
+
+
+def test_list_issues_combines_repeatable_filters_with_and(
+    client,
+    issue_list_data,
+):
+    authenticate_client(client)
+    project = issue_list_data["project"]
+    parent = issue_list_data["parent"]
+    params = [
+        ("project", str(project.id)),
+        ("status", "todo"),
+        ("status", "done"),
+        ("priority", "medium"),
+        ("priority", "high"),
+        ("type", "task"),
+        ("type", "bug"),
+        ("assignee", "none"),
+        ("label", "api"),
+        ("parent", str(parent.id)),
+        ("q", "sEaRcH"),
+        ("order", "rank"),
+    ]
+
+    response = client.get(
+        "/api/issues",
+        headers=auth_headers(),
+        params=params,
+    )
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["total"] == 1
+    assert [item["id"] for item in data["items"]] == [
+        str(issue_list_data["unassigned"].id)
+    ]
+
+
+def test_list_issues_search_matches_title_typos_with_project_filters(
+    client,
+    issue_list_data,
+):
+    authenticate_client(client)
+    project = issue_list_data["project"]
+    response = client.get(
+        "/api/issues",
+        headers=auth_headers(),
+        params={
+            "project": str(project.id),
+            "status": "todo",
+            "q": "Serch docs",
+        },
+    )
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["total"] == 1
+    assert [item["id"] for item in data["items"]] == [
+        str(issue_list_data["unassigned"].id)
+    ]
+
+
+def test_list_issues_search_is_case_insensitive_and_ranked_by_similarity(
+    client,
+    issue_list_data,
+):
+    authenticate_client(client)
+
+    response = client.get(
+        "/api/issues",
+        headers=auth_headers(),
+        params={
+            "project": str(issue_list_data["project"].id),
+            "q": "sEaRcH",
+        },
+    )
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["total"] == 3
+    assert data["items"][0]["id"] == str(issue_list_data["unassigned"].id)
+
+
+def test_list_issues_search_with_short_query_uses_substring_match(
+    client,
+    issue_list_data,
+):
+    authenticate_client(client)
+
+    response = client.get(
+        "/api/issues",
+        headers=auth_headers(),
+        params={
+            "project": str(issue_list_data["project"].id),
+            "q": "s",
+        },
+    )
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["total"] == 3
+
+
+def test_list_issues_search_with_unrelated_title_returns_empty_page(
+    client,
+    issue_list_data,
+):
+    authenticate_client(client)
+
+    response = client.get(
+        "/api/issues",
+        headers=auth_headers(),
+        params={
+            "project": str(issue_list_data["project"].id),
+            "q": "quantum banana",
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["total"] == 0
+    assert response.json()["items"] == []
+
+
+def test_list_issues_filters_by_assignee_uuid(client, issue_list_data):
+    authenticate_client(client)
+
+    response = client.get(
+        "/api/issues",
+        headers=auth_headers(),
+        params={"assignee": str(issue_list_data["assignee_id"])},
+    )
+
+    assert response.status_code == 200
+    assert [item["id"] for item in response.json()["items"]] == [
+        str(issue_list_data["assigned"].id)
+    ]
+
+
+def test_list_issues_without_authentication_returns_401(stateless_client):
+    response = stateless_client.get("/api/issues")
+
+    assert response.status_code == 401
+
+
+@pytest.mark.parametrize(
+    ("params", "expected_code"),
+    [
+        ({"limit": 101}, "VALIDATION_ERROR"),
+        ({"offset": -1}, "VALIDATION_ERROR"),
+        ({"assignee": "not-a-uuid"}, "INVALID_ASSIGNEE_FILTER"),
+        ({"sprint": "none"}, "SPRINT_FILTER_UNAVAILABLE"),
+        ({"status": "unknown"}, "VALIDATION_ERROR"),
+    ],
+)
+def test_list_issues_rejects_invalid_filters(
+    stateless_client,
+    params,
+    expected_code,
+):
+    authenticate_client(stateless_client)
+
+    response = stateless_client.get(
+        "/api/issues",
+        headers=auth_headers(),
+        params=params,
+    )
+
+    assert response.status_code == 422
+    assert response.json()["code"] == expected_code
+
+
+def test_patch_issue_returns_details_for_signed_in_user(stateless_client):
+    user = authenticate_client(stateless_client)
+    issue = make_issue(user.id)
+    issue.status = IssueStatus.DONE
+    issue.title = "Updated title"
+
+    with (
+        patch("app.api.issues.update_issue", return_value=issue) as update_mock,
+        patch("app.api.issues.get_issue_details", return_value=issue),
+    ):
+        response = stateless_client.patch(
+            f"/api/issues/{issue.id}",
+            headers=auth_headers(),
+            json={"status": "done", "title": "Updated title"},
+        )
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "done"
+    assert response.json()["title"] == "Updated title"
+    assert update_mock.call_args.kwargs["actor_id"] == user.id
+    assert update_mock.call_args.kwargs["data"].title == "Updated title"
+
+
+def test_put_issue_replaces_editable_fields(stateless_client):
+    user = authenticate_client(stateless_client)
+    issue = make_issue(user.id)
+
+    with (
+        patch("app.api.issues.update_issue", return_value=issue),
+        patch("app.api.issues.get_issue_details", return_value=issue),
+    ):
+        response = stateless_client.put(
+            f"/api/issues/{issue.id}",
+            headers=auth_headers(),
+            json={
+                "type": "task",
+                "title": "Replacement title",
+                "description": None,
+                "status": "todo",
+                "priority": "none",
+                "assignee_id": None,
+                "labels": [],
+                "story_points": None,
+                "start_date": None,
+                "due_date": None,
+            },
+        )
+
+    assert response.status_code == 200
+
+
+def test_edit_issue_without_authentication_returns_401(stateless_client):
+    response = stateless_client.patch(
+        f"/api/issues/{uuid4()}",
+        json={"title": "Updated title"},
+    )
+
+    assert response.status_code == 401
+
+
+def test_patch_issue_for_nonexistent_id_returns_404(stateless_client):
+    authenticate_client(stateless_client)
+
+    with patch(
+        "app.api.issues.update_issue",
+        side_effect=IssueNotFoundError(),
+    ):
+        response = stateless_client.patch(
+            f"/api/issues/{uuid4()}",
+            headers=auth_headers(),
+            json={"status": "done"},
+        )
+
+    assert response.status_code == 404
+    assert response.json()["code"] == "ISSUE_NOT_FOUND"
+
+
+@pytest.mark.parametrize("field", ["project_id", "parent_id"])
+def test_patch_issue_rejects_immutable_ids(stateless_client, field):
+    authenticate_client(stateless_client)
+
+    with patch("app.api.issues.update_issue") as update_mock:
+        response = stateless_client.patch(
+            f"/api/issues/{uuid4()}",
+            headers=auth_headers(),
+            json={field: str(uuid4())},
+        )
+
+    assert response.status_code == 422
+    assert response.json()["code"] == "IMMUTABLE_FIELD"
+    update_mock.assert_not_called()
+
+
+def test_patch_issue_rejects_null_required_fields(stateless_client):
+    authenticate_client(stateless_client)
+
+    response = stateless_client.patch(
+        f"/api/issues/{uuid4()}",
+        headers=auth_headers(),
+        json={"title": None},
+    )
+
+    assert response.status_code == 422
+    assert response.json()["code"] == "VALIDATION_ERROR"
+
+
+def test_patch_issue_requires_valid_labels(stateless_client):
+    authenticate_client(stateless_client)
+
+    response = stateless_client.patch(
+        f"/api/issues/{uuid4()}",
+        headers=auth_headers(),
+        json={"labels": [" "]},
+    )
+
+    assert response.status_code == 422
+
+
+def test_put_issue_requires_all_editable_fields(stateless_client):
+    authenticate_client(stateless_client)
+
+    response = stateless_client.put(
+        f"/api/issues/{uuid4()}",
+        headers=auth_headers(),
+        json={"title": "Replacement title"},
+    )
+
+    assert response.status_code == 422
+
+
+def test_create_issue_without_authentication_returns_401(client):
+    response = client.post(
+        "/api/issues",
+        json={
+            "project_id": str(uuid4()),
+            "type": "task",
+            "title": "Unauthenticated issue",
+        },
+    )
+
+    assert response.status_code == 401
+
+
+@pytest.mark.parametrize(
+    ("error", "expected_status", "expected_code"),
+    [
+        (ProjectNotFoundError(), 404, "PROJECT_NOT_FOUND"),
+        (ParentIssueNotFoundError(), 404, "PARENT_ISSUE_NOT_FOUND"),
+        (InvalidParentIssueError(), 422, "INVALID_PARENT_ISSUE"),
+        (InvalidAssigneeError(), 422, "INVALID_ASSIGNEE"),
+        (
+            AuthServiceUnavailableError(),
+            503,
+            "DEPENDENCY_UNAVAILABLE",
+        ),
+    ],
+)
+def test_create_issue_error_responses(
+    client,
+    error,
+    expected_status,
+    expected_code,
+):
+    authenticate_client(client)
+
+    with patch(
+        "app.api.issues.create_issue",
+        side_effect=error,
+    ):
+        response = client.post(
+            "/api/issues",
+            headers=auth_headers(),
+            json={
+                "project_id": str(uuid4()),
+                "type": "task",
+                "title": "Test issue",
+            },
+        )
+
+    assert response.status_code == expected_status
+    assert response.json()["code"] == expected_code
+
+
+def test_create_issue_with_invalid_payload_returns_422(client):
+    authenticate_client(client)
+
+    response = client.post(
+        "/api/issues",
+        headers=auth_headers(),
+        json={
+            "project_id": str(uuid4()),
+            "type": "invalid",
+            "title": "Test issue",
+        },
+    )
+
+    assert response.status_code == 422

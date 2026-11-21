@@ -1,0 +1,285 @@
+
+from typing import Annotated, Literal
+from uuid import UUID
+
+from common.auth import CurrentUser, get_current_user
+from common.exceptions import AppError
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from sqlalchemy.orm import Session
+
+from app.database import get_db
+from app.models import IssuePriority, IssueStatus, IssueType
+from app.schemas.issue import (
+    IssueCreate,
+    IssueDetail,
+    IssueListResponse,
+    IssuePatch,
+    IssueReplace,
+    IssueResponse,
+)
+from app.services.auth_client import AuthServiceUnavailableError
+from app.services.issue_service import (
+    InvalidAssigneeError,
+    InvalidIssueUpdateError,
+    InvalidParentIssueError,
+    IssueNotFoundError,
+    ParentIssueNotFoundError,
+    ProjectNotFoundError,
+    create_issue,
+    get_issue_details,
+    list_issues,
+    update_issue,
+)
+
+router = APIRouter(prefix="/issues", tags=["Issues"])
+
+
+@router.get("", response_model=IssueListResponse)
+def list_issues_endpoint(
+    _current_user: Annotated[CurrentUser, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+    project: UUID | None = None,
+    statuses: Annotated[list[IssueStatus] | None, Query(alias="status")] = None,
+    priorities: Annotated[
+        list[IssuePriority] | None,
+        Query(alias="priority"),
+    ] = None,
+    types: Annotated[list[IssueType] | None, Query(alias="type")] = None,
+    assignee: str | None = None,
+    label: str | None = Query(default=None, min_length=1),
+    parent: UUID | None = None,
+    q: str | None = Query(default=None, min_length=1),
+    order: Literal["rank", "-created_at"] = "-created_at",
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+    offset: Annotated[int, Query(ge=0)] = 0,
+    sprint: str | None = None,
+) -> IssueListResponse:
+    if sprint is not None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail={
+                "code": "SPRINT_FILTER_UNAVAILABLE",
+                "message": "Sprint filtering is not available",
+            },
+        )
+
+    assignee_id = None
+    unassigned_only = False
+    if assignee == "none":
+        unassigned_only = True
+    elif assignee is not None:
+        try:
+            assignee_id = UUID(assignee)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail={
+                    "code": "INVALID_ASSIGNEE_FILTER",
+                    "message": "Assignee must be a UUID or 'none'",
+                },
+            ) from exc
+
+    return list_issues(
+        db,
+        project_id=project,
+        statuses=statuses,
+        priorities=priorities,
+        types=types,
+        assignee_id=assignee_id,
+        unassigned_only=unassigned_only,
+        label=label,
+        parent_id=parent,
+        query=q.strip() if q is not None else None,
+        order=order,
+        limit=limit,
+        offset=offset,
+    )
+
+
+def _update_issue_response(
+    issue_id: UUID,
+    data: IssuePatch | IssueReplace,
+    request: Request,
+    current_user: CurrentUser,
+    db: Session,
+) -> IssueDetail:
+    if {"project_id", "parent_id"}.intersection(data.model_fields_set):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail={
+                "code": "IMMUTABLE_FIELD",
+                "message": "Project and parent cannot be changed",
+            },
+        )
+
+    try:
+        issue = update_issue(
+            db=db,
+            issue_id=issue_id,
+            data=data,
+            actor_id=current_user.id,
+            request_id=getattr(request.state, "request_id", None),
+        )
+    except IssueNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"code": "ISSUE_NOT_FOUND", "message": "Issue not found"},
+        ) from exc
+    except InvalidAssigneeError as exc:
+        raise AppError(
+            code="INVALID_ASSIGNEE",
+            message="Assignee is not an active user.",
+            status=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            details={"field": "assignee_id"},
+        ) from exc
+    except InvalidParentIssueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail={
+                "code": "INVALID_PARENT_ISSUE",
+                "message": "A child issue must remain a Task",
+            },
+        ) from exc
+    except InvalidIssueUpdateError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail={
+                "code": "INVALID_ISSUE_UPDATE",
+                "message": str(exc),
+            },
+        ) from exc
+    except AuthServiceUnavailableError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={
+                "code": "DEPENDENCY_UNAVAILABLE",
+                "message": "Unable to validate assignee",
+            },
+        ) from exc
+
+    details = get_issue_details(db, issue.id)
+    if details is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"code": "ISSUE_NOT_FOUND", "message": "Issue not found"},
+        )
+    return details
+
+
+@router.put("/{issue_id}", response_model=IssueDetail)
+def replace_issue_endpoint(
+    issue_id: UUID,
+    data: IssueReplace,
+    request: Request,
+    current_user: Annotated[CurrentUser, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+) -> IssueDetail:
+    return _update_issue_response(
+        issue_id,
+        data,
+        request,
+        current_user,
+        db,
+    )
+
+
+@router.patch("/{issue_id}", response_model=IssueDetail)
+def patch_issue_endpoint(
+    issue_id: UUID,
+    data: IssuePatch,
+    request: Request,
+    current_user: Annotated[CurrentUser, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+) -> IssueDetail:
+    return _update_issue_response(
+        issue_id,
+        data,
+        request,
+        current_user,
+        db,
+    )
+
+
+@router.get("/{issue_id}", response_model=IssueDetail)
+def get_issue_endpoint(
+    issue_id: UUID,
+    _current_user: Annotated[CurrentUser, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+) -> IssueDetail:
+    issue = get_issue_details(db, issue_id)
+
+    if issue is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={
+                "code": "ISSUE_NOT_FOUND",
+                "message": "Issue not found",
+            },
+        )
+
+    return issue
+
+
+@router.post(
+    "",
+    response_model=IssueResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_issue_endpoint(
+    data: IssueCreate,
+    request: Request,
+    current_user: Annotated[CurrentUser, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+) -> IssueResponse:
+    try:
+        issue = create_issue(
+            db=db,
+            data=data,
+            reporter_id=current_user.id,
+            request_id=getattr(request.state, "request_id", None),
+        )
+        return issue
+
+    except ProjectNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={
+                "code": "PROJECT_NOT_FOUND",
+                "message": "Project not found",
+            },
+        ) from exc
+
+    except ParentIssueNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={
+                "code": "PARENT_ISSUE_NOT_FOUND",
+                "message": "Parent issue not found in this project",
+            },
+        ) from exc
+
+    except InvalidParentIssueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail={
+                "code": "INVALID_PARENT_ISSUE",
+                "message": "Only a top-level issue can be a parent of a Task",
+            },
+        ) from exc
+
+    except InvalidAssigneeError as exc:
+        raise AppError(
+            code="INVALID_ASSIGNEE",
+            message="Assignee is not an active user.",
+            status=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            details={"field": "assignee_id"},
+        ) from exc
+
+    except AuthServiceUnavailableError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={
+                "code": "DEPENDENCY_UNAVAILABLE",
+                "message": "Unable to validate assignee",
+            },
+        ) from exc

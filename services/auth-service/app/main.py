@@ -12,6 +12,7 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.api.auth import router as auth_router
+from app.api.internal import router as internal_router
 from app.api.users import router as users_router
 from app.core.config import get_settings
 from app.database import engine
@@ -138,6 +139,7 @@ async def validate_auth_cookie_origin(request: Request, call_next):
 
 app.include_router(auth_router)
 app.include_router(users_router)
+app.include_router(internal_router)
 
 
 @app.get("/health", tags=["Health"])

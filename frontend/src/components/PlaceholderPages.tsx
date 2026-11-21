@@ -3,6 +3,9 @@ import { useNavigate } from 'react-router-dom'
 
 import { useAuth } from '../auth/useAuth'
 
+import { NotificationBell } from './NotificationBell'
+
+
 export function LoginPlaceholder() {
   return <h1>Login page coming soon</h1>
 }
@@ -31,7 +34,11 @@ export function ProjectsPlaceholder() {
 
   return (
     <main style={{ padding: '2rem' }}>
-      <h1>Projects page coming soon</h1>
+      <div className="projects-header">
+        <h1>Projects page coming soon</h1>
+        <NotificationBell />
+      </div>
+
 
       <p>
         Logged in as: {user?.username}

@@ -1,10 +1,13 @@
-import os
-
-from common.database import check_database_health, create_db_engine
+from common.database import check_database_health
 from common.exceptions import register_exception_handlers
 from common.logging import configure_logging
 from common.middleware import RequestIDMiddleware
 from fastapi import FastAPI, HTTPException
+
+from app.api.internal_issues import router as internal_issues_router
+from app.api.issues import router as issues_router
+from app.api.projects import router as projects_router
+from app.database import engine
 
 logger = configure_logging("issue")
 
@@ -16,10 +19,6 @@ app = FastAPI(
     openapi_url="/openapi.json",
 )
 
-database_url = os.getenv("DATABASE_URL")
-
-engine = create_db_engine(database_url) if database_url else None
-
 register_exception_handlers(app, service_name="issue")
 
 app.add_middleware(
@@ -27,6 +26,9 @@ app.add_middleware(
     service_name="issue",
 )
 
+app.include_router(projects_router, prefix="/api")
+app.include_router(issues_router, prefix="/api")
+app.include_router(internal_issues_router)
 
 
 @app.get("/health", tags=["Health"])
@@ -44,4 +46,3 @@ def health_check():
         "status": "ok",
         "db": "ok",
     }
-
