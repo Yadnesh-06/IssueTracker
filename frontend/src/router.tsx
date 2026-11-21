@@ -3,6 +3,7 @@ import { createBrowserRouter, Navigate, type RouteObject } from 'react-router-do
 import { WorkLayout } from './components/WorkLayout'
 import { ProjectsPage } from './features/projects/ProjectsPage'
 import { IssueListPage } from './features/issues/IssueListPage'
+import { PlanningPage } from './features/planning/PlanningPage'
 import { IssueDetailPage } from './features/issues/IssueDetailPage'
 import { CreateIssuePage, EditIssuePage } from './features/issues/IssueFormPage'
 import './work.css'
@@ -34,6 +35,8 @@ export const routes: RouteObject[] = [
         children: [
           { path: '/projects', element: <ProjectsPage /> },
           { path: '/issues', element: <IssueListPage /> },
+          { path: '/backlog', element: <PlanningPage view="backlog" /> },
+          { path: '/board', element: <PlanningPage view="board" /> },
           { path: '/issues/:issueId', element: <IssueDetailPage /> },
           { path: '/projects/:projectId/issues/new', element: <CreateIssuePage /> },
           { path: '/issues/:issueId/edit', element: <EditIssuePage /> },
