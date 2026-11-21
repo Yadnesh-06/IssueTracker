@@ -1,10 +1,12 @@
 import { useState, type SubmitEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useOutletContext, useParams } from 'react-router-dom'
 import {
   createIssue, issuePriorities, issueStatuses, issueTypes, updateIssue,
   type IssueDetail, type IssueFields, type IssuePatch,
 } from '../../api/issues'
+import type { Project } from '../../api/projects'
+import { ProjectMark } from '../../components/ProjectMark'
 import { WorkError } from '../../components/WorkError'
 import { issueDetailQuery } from './issueDetailQuery'
 
@@ -18,6 +20,7 @@ function options(values: Record<string, string>) {
 
 function IssueForm({ projectId, issue, listPath }: { projectId: string; issue?: IssueDetail; listPath: string }) {
   const navigate = useNavigate()
+  const project = useOutletContext<{ project?: Project } | null>()?.project
   const queryClient = useQueryClient()
   const [initial] = useState(() => ({
     title: (issue?.title ?? '').replace(/[\r\n]/g, ''),
@@ -31,7 +34,7 @@ function IssueForm({ projectId, issue, listPath }: { projectId: string; issue?: 
     start_date: issue?.start_date ?? '',
     due_date: issue?.due_date ?? '',
   }))
-  const [validation, setValidation] = useState('')
+  const [validation, setValidation] = useState<{ field: 'title' | 'dates'; message: string }>()
   const mutation = useMutation({
     mutationFn: async (changes: IssuePatch & { parent_id?: string }) => {
       if (issue) {
@@ -62,7 +65,7 @@ function IssueForm({ projectId, issue, listPath }: { projectId: string; issue?: 
     event.preventDefault()
     if (mutation.isPending) return
     mutation.reset()
-    setValidation('')
+    setValidation(undefined)
 
     const form = new FormData(event.currentTarget)
     const value = (field: string) => String(form.get(field) ?? '')
@@ -73,11 +76,11 @@ function IssueForm({ projectId, issue, listPath }: { projectId: string; issue?: 
     const titleLength = [...title].length
 
     if (titleLength < 1 || titleLength > 200) {
-      setValidation('Enter a title with 1–200 characters.')
+      setValidation({ field: 'title', message: 'Enter a title with 1–200 characters.' })
       return
     }
     if (start && due && start > due) {
-      setValidation('Start date cannot be after due date.')
+      setValidation({ field: 'dates', message: 'Start date cannot be after due date.' })
       return
     }
 
@@ -110,40 +113,79 @@ function IssueForm({ projectId, issue, listPath }: { projectId: string; issue?: 
     mutation.mutate(changes)
   }
 
+  const projectKey = project?.key ?? issue?.key.split('-')[0]
+  const dateError = validation?.field === 'dates'
+  const titleError = validation?.field === 'title'
+
   return (
-    <>
+    <div className="work-editor">
+      <nav className="work-breadcrumb" aria-label="Breadcrumb">
+        <Link to="/projects">Projects</Link><span aria-hidden="true">/</span>
+        <Link to={listPath}>{project?.name ?? 'Project issues'}</Link>
+        {issue && <><span aria-hidden="true">/</span><Link to={cancelPath} state={{ listPath }}>{issue.key}</Link></>}
+      </nav>
       <div className="work-heading">
         <div>
-          {issue && <p className="work-key">{issue.key}</p>}
           <h1>{issue ? 'Edit issue' : 'Create issue'}</h1>
+          {issue && <p className="work-heading-description">{issue.title}</p>}
         </div>
       </div>
-      <form className="work-form" onSubmit={submit}>
-        <fieldset disabled={mutation.isPending}>
-          <label>Title<input name="title" required defaultValue={initial.title} /></label>
-          <label>Description<textarea name="description" rows={5} defaultValue={initial.description} /></label>
-          <div className="work-form-grid">
-            <label>Type<select name="type" defaultValue={initial.type}>{options(issueTypes)}</select></label>
-            {issue && <label>Status<select name="status" defaultValue={initial.status}>{options(issueStatuses)}</select></label>}
-            <label>Priority<select name="priority" defaultValue={initial.priority}>{options(issuePriorities)}</select></label>
-            <label>Assignee user ID<input name="assignee_id" defaultValue={initial.assignee_id} /></label>
-            {!issue && <label>Parent issue ID<input name="parent_id" /></label>}
-            <label>Story points<input name="story_points" type="number" min="0" max="9999.9" step="any" defaultValue={initial.story_points} /></label>
-            <label>Start date<input name="start_date" type="date" defaultValue={initial.start_date} /></label>
-            <label>Due date<input name="due_date" type="date" defaultValue={initial.due_date} /></label>
+      <form className="work-form work-editor-form" onSubmit={submit}>
+        {projectKey && (
+          <div className="work-editor-project">
+            <ProjectMark projectKey={projectKey} />
+            <div><p className="work-field-help">Project</p><strong>{project?.name ?? projectKey}</strong></div>
           </div>
-          <label>Labels (one per line)<textarea name="labels" rows={3} defaultValue={initial.labels} /></label>
+        )}
+        <fieldset disabled={mutation.isPending} className="work-editor-fields">
+          <section aria-labelledby="issue-summary-heading">
+            <h2 id="issue-summary-heading">Summary</h2>
+            <div className="work-editor-stack">
+              <label>Title
+                <input name="title" required defaultValue={initial.title} placeholder="What needs to be done?"
+                  aria-invalid={titleError} aria-describedby={titleError ? 'issue-title-error' : undefined} />
+              </label>
+              {titleError && <p role="alert" id="issue-title-error" className="work-error">{validation.message}</p>}
+              <label>Description
+                <textarea name="description" rows={5} defaultValue={initial.description} placeholder="Add context for this issue" />
+              </label>
+            </div>
+          </section>
+          <section aria-labelledby="issue-fields-heading">
+            <h2 id="issue-fields-heading">Issue details</h2>
+            <div className="work-form-grid">
+              <label>Type<select name="type" defaultValue={initial.type}>{options(issueTypes)}</select></label>
+              {issue && <label>Status<select name="status" defaultValue={initial.status}>{options(issueStatuses)}</select></label>}
+              <label>Priority<select name="priority" defaultValue={initial.priority}>{options(issuePriorities)}</select></label>
+              <label>Assignee user ID<input name="assignee_id" defaultValue={initial.assignee_id} /></label>
+              {!issue && <label>Parent issue ID<input name="parent_id" /></label>}
+              <label>Story points<input name="story_points" type="number" min="0" max="9999.9" step="any" defaultValue={initial.story_points} /></label>
+              <label>Start date
+                <input name="start_date" type="date" defaultValue={initial.start_date}
+                  aria-invalid={dateError} aria-describedby={dateError ? 'issue-date-error' : undefined} />
+              </label>
+              <label>Due date
+                <input name="due_date" type="date" defaultValue={initial.due_date}
+                  aria-invalid={dateError} aria-describedby={dateError ? 'issue-date-error' : undefined} />
+              </label>
+            </div>
+            {dateError && <p role="alert" id="issue-date-error" className="work-error">{validation.message}</p>}
+            <label className="work-editor-labels">Labels (one per line)
+              <textarea name="labels" rows={3} defaultValue={initial.labels} />
+            </label>
+          </section>
         </fieldset>
-        {validation && <p role="alert" className="work-error">{validation}</p>}
-        {mutation.isError && <WorkError error={mutation.error} fallback="Unable to save the issue." />}
-        <div className="work-actions">
+        {mutation.isError && (
+          <div className="work-editor-error"><WorkError error={mutation.error} fallback="Unable to save the issue." /></div>
+        )}
+        <div className="work-actions work-editor-actions">
+          <Link className="work-secondary" to={cancelPath} state={{ listPath }}>Cancel</Link>
           <button className="work-primary" disabled={mutation.isPending}>
             {mutation.isPending ? 'Saving…' : issue ? 'Save changes' : 'Create issue'}
           </button>
-          <Link to={cancelPath} state={{ listPath }}>Cancel</Link>
         </div>
       </form>
-    </>
+    </div>
   )
 }
 
@@ -157,7 +199,7 @@ export function EditIssuePage() {
   const { issueId = '' } = useParams()
   const { state } = useLocation()
   const { data: issue, isPending, error, refetch } = useQuery(issueDetailQuery(issueId))
-  if (isPending) return <p role="status">Loading issue…</p>
+  if (isPending) return <p className="work-panel work-state" role="status">Loading issue…</p>
   if (!issue) return (
     <>
       <Link to={state?.listPath ?? '/issues'}>Back to issues</Link>

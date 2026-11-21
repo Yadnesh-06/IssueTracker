@@ -268,3 +268,19 @@
 .work-field-help { color: var(--work-muted); font-size: .8rem; }
 .work-required, .work-app [aria-invalid="true"] { color: #93212b; }
 .work-app [aria-invalid="true"] { border-color: #bc4551; }
+
+
+.work-editor { max-width: 58rem; }
+.work-editor .work-heading-description { overflow-wrap: anywhere; }
+.work-editor-form { padding: 0; gap: 0; }
+.work-editor-project { display: flex; align-items: center; gap: .75rem; padding: 1rem var(--work-gap); border-bottom: 1px solid var(--work-border); background: #f9fbfe; border-radius: var(--work-radius) var(--work-radius) 0 0; overflow-wrap: anywhere; }
+.work-editor-project .work-project-mark { width: 2.2rem; height: 2.2rem; }
+.work-editor-form .work-editor-fields { gap: 0; }
+.work-editor-fields > section { padding: var(--work-gap); }
+.work-editor-fields > section + section { border-top: 1px solid var(--work-border); }
+.work-editor-stack { display: grid; gap: .95rem; }
+.work-editor-labels { margin-top: 1rem; }
+.work-editor-fields .work-error { margin: .7rem 0 0; }
+.work-editor-stack .work-error { margin: 0; }
+.work-editor-error { padding-inline: var(--work-gap); }
+.work-editor-actions { justify-content: flex-end; border-top: 1px solid var(--work-border); border-radius: 0 0 var(--work-radius) var(--work-radius); background: #f9fbfe; padding: .9rem var(--work-gap); }
