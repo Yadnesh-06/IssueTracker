@@ -64,11 +64,11 @@ export function IssueListPage() {
           <h1>{project ? 'Project issues' : 'Issues'}</h1>
           {project && <Link to="/issues">View all issues</Link>}
         </div>
-        {project && (
+        {project ? (
           <Link className="work-primary" to={`/projects/${encodeURIComponent(project)}/issues/new`} state={{ listPath }}>
             Create issue
           </Link>
-        )}
+        ) : <Link to="/projects">Choose a project to create an issue</Link>}
       </div>
       <form className="work-form" onSubmit={applyFilters} key={searchKey}>
         <label>Search titles<input name="q" type="search" defaultValue={title} /></label>

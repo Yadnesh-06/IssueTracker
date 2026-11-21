@@ -1,11 +1,13 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen } from '@testing-library/react'
+import { cleanup, render, screen } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
-import { expect, it, vi } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import { ApiError } from '../../api/ApiError'
 import { getIssue } from '../../api/issues'
 import { IssueDetailPage } from './IssueDetailPage'
 import { issueFixture } from './issueFixture'
+
+afterEach(cleanup)
 
 vi.mock('../../api/issues', async (importOriginal) => ({
   ...await importOriginal<typeof import('../../api/issues')>(),

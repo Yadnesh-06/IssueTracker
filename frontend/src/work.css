@@ -90,4 +90,3 @@
 @media (min-width: 48rem) {
   .work-detail { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
 }
-

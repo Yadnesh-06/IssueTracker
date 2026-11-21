@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { ApiError } from '../../api/ApiError'
@@ -29,7 +29,10 @@ beforeEach(() => {
   })
 })
 
-afterEach(() => Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal'))
+afterEach(() => {
+  cleanup()
+  Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal')
+})
 
 it('links projects to their issues and handles validation, duplicates, and successful creation', async () => {
   vi.mocked(listProjects).mockResolvedValueOnce([project]).mockResolvedValue([
