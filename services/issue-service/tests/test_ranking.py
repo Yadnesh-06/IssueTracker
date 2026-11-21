@@ -17,7 +17,7 @@ def test_encode_decode_round_trip():
 
 def test_first_rank_uses_gap():
     rank = rank_between(None, None)
-    assert decode_rank(rank) == RANK_GAP
+    assert rank == "V"
 
 
 def test_append_rank_increases():
@@ -28,20 +28,46 @@ def test_append_rank_increases():
 
 
 def test_rank_between_two_values():
-    lower = encode_rank(100)
-    upper = encode_rank(200)
+    lower = "a0"
+    upper = "a4"
 
     middle = rank_between(lower, upper)
 
-    assert 100 < decode_rank(middle) < 200
+    assert lower < middle < upper
 
 
 def test_rank_space_exhaustion():
-    lower = encode_rank(100)
-    upper = encode_rank(101)
+    with pytest.raises(RankSpaceExhaustedError):
+        rank_between("a", "a0")
+
+
+def test_rank_midpoint_uses_base62_digit_distance():
+    assert rank_between("A", "E") == "C"
+    assert rank_between(None, "E") == "7"
+    assert rank_between("y", None) == "z"
+
+
+def test_rank_appends_when_neighbors_are_adjacent():
+    lower = "A"
+    upper = "B"
+
+    middle = rank_between(lower, upper)
+
+    assert lower < middle < upper
+    assert middle == "A0"
+
+
+def test_rank_space_exhaustion_when_maximum_length_is_reached():
+    lower = "z" * 64
 
     with pytest.raises(RankSpaceExhaustedError):
-        rank_between(lower, upper)
+        rank_between(lower, None)
+
+
+@pytest.mark.parametrize("rank", ["", "a/", "0" * 65])
+def test_decode_rank_rejects_invalid_rank_strings(rank):
+    with pytest.raises(ValueError):
+        decode_rank(rank)
 
 
 def test_rebalance_ranks_are_ordered_and_unique():
