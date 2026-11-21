@@ -1,6 +1,7 @@
 import { useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
-import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { Link, NavLink, Outlet, useLocation, useMatch, useNavigate } from 'react-router-dom'
+import type { Project } from '../api/projects'
 import { useAuth } from '../auth/useAuth'
 import { projectPageQuery, projectPageSize } from '../features/projects/projectQueries'
 import { NotificationBell } from './NotificationBell'
@@ -9,10 +10,36 @@ import { ProjectMark } from './ProjectMark'
 export function WorkLayout() {
   const { user, logout } = useAuth()
   const navigate = useNavigate()
-  const { pathname, search } = useLocation()
-  const selectedProject = new URLSearchParams(search).get('project') ?? pathname.match(/^\/projects\/([^/]+)\/issues\/new$/)?.[1]
+  const { pathname, search, state } = useLocation()
+  const createRoute = useMatch('/projects/:projectId/issues/new')
+  const previousSearch = typeof state?.listPath === 'string' ? state.listPath.split('?')[1] : undefined
+  const selectedProject = new URLSearchParams(search || previousSearch).get('project') ?? createRoute?.params.projectId
+  const queryClient = useQueryClient()
   const [isLoggingOut, setIsLoggingOut] = useState(false)
   const { data: projects } = useQuery(projectPageQuery(0))
+  const firstPageMatch = projects?.find((project) => project.id === selectedProject)
+  const { data: otherPageMatch } = useQuery({
+    queryKey: ['projects', 'lookup', selectedProject],
+    enabled: Boolean(selectedProject && !firstPageMatch && projects && projects.length > projectPageSize),
+    queryFn: async ({ signal }) => {
+      const cached = queryClient.getQueriesData<Project[]>({
+        queryKey: ['projects'],
+        predicate: ({ queryKey }) => typeof queryKey[1] === 'number',
+      })
+      const found = cached.flatMap(([, page]) => page ?? []).find((project) => project.id === selectedProject)
+      if (found) return found
+
+      for (let offset = projectPageSize; !signal.aborted; offset += projectPageSize) {
+        const page = await queryClient.fetchQuery(projectPageQuery(offset))
+        const match = page.find((project) => project.id === selectedProject)
+        if (match || page.length <= projectPageSize) return match ?? null
+      }
+      return null
+    },
+  })
+  const project = firstPageMatch ?? otherPageMatch ?? undefined
+  const shortcuts = projects?.slice(0, projectPageSize) ?? []
+  if (project && !shortcuts.some(({ id }) => id === project.id)) shortcuts.push(project)
   const userLabel = user?.display_name || user?.username
 
   async function handleLogout() {
@@ -55,10 +82,10 @@ export function WorkLayout() {
             <span aria-hidden="true">☷</span> Issues
           </Link>
         </nav>
-        {!!projects?.length && (
+        {shortcuts.length > 0 && (
           <nav aria-label="Project shortcuts" className="work-nav work-project-nav">
             <p className="work-nav-label">Projects</p>
-            {projects.slice(0, projectPageSize).map((project) => (
+            {shortcuts.map((project) => (
               <Link key={project.id} to={`/issues?project=${encodeURIComponent(project.id)}`}
                 aria-current={selectedProject === project.id ? 'page' : undefined}>
                 <ProjectMark projectKey={project.key} />
@@ -68,7 +95,7 @@ export function WorkLayout() {
           </nav>
         )}
       </aside>
-      <main id="work-content" tabIndex={-1} className="work-main"><Outlet /></main>
+      <main id="work-content" tabIndex={-1} className="work-main"><Outlet context={{ project }} /></main>
     </div>
   )
 }
