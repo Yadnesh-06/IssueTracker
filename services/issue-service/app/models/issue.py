@@ -205,7 +205,7 @@ class Issue(Base):
     )
 
     rank: Mapped[str] = mapped_column(
-        String(64),
+        String(64, collation="C"),
         nullable=False,
     )
 

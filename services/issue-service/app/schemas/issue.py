@@ -173,6 +173,18 @@ class IssueListResponse(BaseModel):
     offset: int
 
 
+class IssueRankUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    before_id: UUID | None = None
+    after_id: UUID | None = None
+
+
+class IssueRankResponse(BaseModel):
+    id: UUID
+    rank: str
+
+
 class IssueSubtaskResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
