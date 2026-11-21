@@ -23,6 +23,7 @@ class IssueCreate(BaseModel):
     priority: IssuePriority = IssuePriority.NONE
     assignee_id: UUID | None = None
     parent_id: UUID | None = None
+    sprint_id: UUID | None = None
     labels: list[str] = Field(default_factory=list)
     story_points: Decimal | None = Field(default=None, ge=0)
     start_date: date | None = None
@@ -45,6 +46,7 @@ class IssuePatch(BaseModel):
 
     project_id: UUID | None = Field(default=None, exclude=True)
     parent_id: UUID | None = Field(default=None, exclude=True)
+    sprint_id: UUID | None = None
     type: IssueType | None = None
     title: str | None = Field(default=None, min_length=1, max_length=200)
     description: str | None = None
@@ -70,9 +72,7 @@ class IssuePatch(BaseModel):
                 if field in value and value[field] is None
             ]
             if invalid_fields:
-                raise ValueError(
-                    f"Fields cannot be null: {', '.join(invalid_fields)}"
-                )
+                raise ValueError(f"Fields cannot be null: {', '.join(invalid_fields)}")
 
         return value
 
@@ -121,6 +121,7 @@ class IssueResponse(BaseModel):
     reporter_id: UUID
     assignee_id: UUID | None
     parent_id: UUID | None
+    sprint_id: UUID | None = None
     labels: list[str]
     story_points: Decimal | None
     start_date: date | None
@@ -156,6 +157,7 @@ class IssueListItem(BaseModel):
     assignee_id: UUID | None
     reporter_id: UUID
     parent_id: UUID | None
+    sprint_id: UUID | None = None
     parent_key: str | None
     labels: list[str]
     story_points: Decimal | None
@@ -194,6 +196,7 @@ class IssueDetail(BaseModel):
     assignee_id: UUID | None
     reporter_id: UUID
     parent_id: UUID | None
+    sprint_id: UUID | None = None
     parent_key: str | None
     labels: list[str]
     story_points: Decimal | None
