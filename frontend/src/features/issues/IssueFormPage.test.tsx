@@ -92,7 +92,7 @@ it('populates current fields, sends only changes, and invalidates issue lists af
   expect(screen.getByLabelText('Status')).toHaveValue('done')
   fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
 
-  expect(await screen.findByText('Done', { selector: 'dd' })).toBeInTheDocument()
+  expect(await screen.findByText('Done', { selector: '.work-status' })).toBeInTheDocument()
   expect(updateIssue).toHaveBeenCalledTimes(2)
   expect(updateIssue).toHaveBeenLastCalledWith('issue-id', { status: 'done', due_date: null })
   expect(client.getQueryState(['issues', { project: 'project-id' }])?.isInvalidated).toBe(true)
