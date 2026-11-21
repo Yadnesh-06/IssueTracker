@@ -12,6 +12,8 @@ afterEach(cleanup)
 it.each([
   '/projects',
   '/issues?project=project-id',
+  '/backlog?project=project-id',
+  '/board?project=project-id',
   '/projects/project-id/issues/new',
   '/issues/issue-id',
   '/issues/issue-id/edit',
