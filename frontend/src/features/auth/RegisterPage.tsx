@@ -1,4 +1,5 @@
-import { useState, type SubmitEvent } from 'react'
+
+import { useEffect, useRef, useState, type SubmitEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 
 import { register } from '../../api/auth_frontend'
@@ -14,14 +15,36 @@ export function RegisterPage() {
   const [showPassword, setShowPassword] = useState(false)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [error, setError] = useState('')
+  const [registrationSuccessful, setRegistrationSuccessful] =
+    useState(false)
+
+  const dialogRef = useRef<HTMLDialogElement>(null)
+
+  useEffect(() => {
+    const dialog = dialogRef.current
+
+    if (registrationSuccessful && dialog && !dialog.open) {
+      dialog.showModal()
+    }
+  }, [registrationSuccessful])
 
   const isUsernameValid = /^[A-Za-z0-9_]{3,30}$/.test(username)
   const isPasswordValid =
     password.length >= 8 && password.length <= 128
 
+  function continueToLogin() {
+    dialogRef.current?.close()
+
+    navigate('/login', {
+      replace: true,
+      state: { registered: true },
+    })
+  }
+
   async function handleSubmit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (isSubmitting) return
+
+    if (isSubmitting || registrationSuccessful) return
 
     setError('')
 
@@ -46,10 +69,12 @@ export function RegisterPage() {
         password,
       })
 
-      navigate('/login', {
-        replace: true,
-        state: { registered: true },
-      })
+      // Clear sensitive registration state after account creation.
+      setPassword('')
+      setShowPassword(false)
+
+      // Display the SES verification information dialog.
+      setRegistrationSuccessful(true)
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) {
         setError('This username or email is already registered.')
@@ -87,6 +112,7 @@ export function RegisterPage() {
             minLength={3}
             maxLength={30}
             autoComplete="username"
+            disabled={isSubmitting || registrationSuccessful}
             value={username}
             onChange={(event) => setUsername(event.target.value)}
             placeholder="Choose a username"
@@ -109,6 +135,7 @@ export function RegisterPage() {
             type="email"
             required
             autoComplete="email"
+            disabled={isSubmitting || registrationSuccessful}
             value={email}
             onChange={(event) => setEmail(event.target.value)}
             placeholder="you@company.com"
@@ -131,6 +158,7 @@ export function RegisterPage() {
               minLength={8}
               maxLength={128}
               autoComplete="new-password"
+              disabled={isSubmitting || registrationSuccessful}
               value={password}
               onChange={(event) => setPassword(event.target.value)}
               placeholder="Create a password"
@@ -138,6 +166,7 @@ export function RegisterPage() {
             />
             <button
               type="button"
+              disabled={isSubmitting || registrationSuccessful}
               onClick={() => setShowPassword((value) => !value)}
               aria-label={showPassword ? 'Hide password' : 'Show password'}
               className="absolute inset-y-0 right-0 flex w-14 items-center justify-center text-xs font-medium text-[#8994a8] hover:text-[#5965e9]"
@@ -161,10 +190,14 @@ export function RegisterPage() {
 
         <button
           type="submit"
-          disabled={isSubmitting}
+          disabled={isSubmitting || registrationSuccessful}
           className="w-full rounded-lg bg-[#5965e9] px-4 py-3 text-sm font-semibold text-white transition hover:bg-[#4b56d4] disabled:cursor-not-allowed disabled:opacity-60"
         >
-          {isSubmitting ? 'Creating account...' : 'Create account'}
+          {isSubmitting
+            ? 'Creating account...'
+            : registrationSuccessful
+              ? 'Account created'
+              : 'Create account'}
         </button>
       </form>
 
@@ -177,6 +210,64 @@ export function RegisterPage() {
           Sign in
         </Link>
       </p>
+
+      <dialog
+        ref={dialogRef}
+        aria-labelledby="registration-success-title"
+        aria-describedby="registration-success-description"
+        onCancel={(event) => {
+          event.preventDefault()
+          continueToLogin()
+        }}
+        className="fixed inset-0 m-auto w-[calc(100%_-_2rem)] max-w-md rounded-2xl border-0 bg-white p-6 shadow-xl backdrop:bg-black/40"
+      >
+        <div className="text-center">
+          <div
+            aria-hidden="true"
+            className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-green-100 text-2xl text-green-700"
+          >
+            ✓
+          </div>
+
+          <h2
+            id="registration-success-title"
+            className="text-xl font-bold text-[#111827]"
+          >
+            Account created successfully!
+          </h2>
+
+          <p
+            id="registration-success-description"
+            className="mt-2 text-sm leading-6 text-[#798398]"
+          >
+            Your IssueTracker account is ready.
+          </p>
+        </div>
+
+        <div className="mt-5 rounded-lg border border-[#dce2ed] bg-[#f8f9ff] p-4">
+          <p className="text-sm font-semibold text-[#253047]">
+            Verify your email for password recovery
+          </p>
+
+          <p className="mt-2 text-sm leading-6 text-[#798398]">
+            Check your inbox and spam folder for an Amazon Web Services
+            verification email. If you receive one, click the verification
+            link to enable password recovery.
+          </p>
+        </div>
+
+        <p className="mt-4 text-center text-sm leading-6 text-[#798398]">
+          You can sign in without completing email verification.
+        </p>
+
+        <button
+          type="button"
+          onClick={continueToLogin}
+          className="mt-6 w-full rounded-lg bg-[#5965e9] px-4 py-3 text-sm font-semibold text-white transition hover:bg-[#4b56d4]"
+        >
+          Continue to sign in
+        </button>
+      </dialog>
     </AuthLayout>
   )
 }

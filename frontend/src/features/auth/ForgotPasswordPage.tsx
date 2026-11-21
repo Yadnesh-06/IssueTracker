@@ -51,8 +51,9 @@ export function ForgotPasswordPage() {
               Check your email
             </p>
             <p className="mt-2 text-sm leading-6 text-[#798398]">
-              If an account exists with this email address,
-              you will receive a password reset link shortly.
+              If an eligible account exists with this email address,
+              password reset instructions will be sent. Please check
+              your inbox and spam folder.
             </p>
           </div>
 
@@ -104,7 +105,7 @@ export function ForgotPasswordPage() {
             disabled={isSubmitting}
             className="w-full rounded-lg bg-[#5965e9] px-4 py-3 text-sm font-semibold text-white transition hover:bg-[#4b56d4] disabled:cursor-not-allowed disabled:opacity-60"
           >
-            {isSubmitting ? 'Sending...' : 'Continue'}
+            {isSubmitting ? 'Submitting...' : 'Continue'}
           </button>
         </form>
       )}
