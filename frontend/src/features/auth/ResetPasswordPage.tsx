@@ -6,24 +6,28 @@ import { resetPassword } from '../../api/auth_frontend'
 import { AuthLayout } from './AuthLayout'
 
 export function ResetPasswordPage() {
-  const [searchParams] = useSearchParams()
+  const [searchParams, setSearchParams] = useSearchParams()
   const token = searchParams.get('token') ?? ''
+
+  const isTokenValid =
+    token.length >= 32 && token.length <= 256
 
   const [password, setPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [isSubmitted, setIsSubmitted] = useState(false)
+  const [isTokenRejected, setIsTokenRejected] = useState(false)
   const [error, setError] = useState('')
 
   async function handleSubmit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault()
 
-    if (isSubmitting) return
+    if (isSubmitting || isSubmitted) return
 
     setError('')
 
-    if (!token || token.length < 32 || token.length > 256) {
-      setError('This password reset link is invalid. Please request a new one.')
+    if (!isTokenValid || isTokenRejected) {
+      setError('This password reset link is invalid.')
       return
     }
 
@@ -44,12 +48,27 @@ export function ResetPasswordPage() {
         token,
         new_password: password,
       })
+
+      setPassword('')
+      setConfirmPassword('')
       setIsSubmitted(true)
+
+      // Remove the consumed reset token from the current URL.
+      setSearchParams(
+        (current) => {
+          const updated = new URLSearchParams(current)
+          updated.delete('token')
+          return updated
+        },
+        { replace: true },
+      )
     } catch (err) {
-      if (err instanceof ApiError) {
-        setError(
-          'This reset link is invalid or has expired. Please request a new one.',
-        )
+      if (err instanceof ApiError && err.status === 400) {
+        setIsTokenRejected(true)
+        setPassword('')
+        setConfirmPassword('')
+      } else if (err instanceof ApiError && err.status === 422) {
+        setError('Please check your password and try again.')
       } else {
         setError('Unable to reset your password. Please try again.')
       }
@@ -78,10 +97,12 @@ export function ResetPasswordPage() {
           <p className="text-sm font-semibold text-[#253047]">
             Password reset successful
           </p>
+
           <p className="mt-2 text-sm leading-6 text-[#798398]">
-            Your password has been updated. You can now sign in using
-            your new password.
+            Your password has been updated. You can now sign in
+            using your new password.
           </p>
+
           <Link
             to="/login"
             className="mt-5 inline-block font-semibold text-[#5965e9] hover:underline"
@@ -89,11 +110,13 @@ export function ResetPasswordPage() {
             Back to sign in
           </Link>
         </div>
-      ) : !token ? (
+      ) : !isTokenValid || isTokenRejected ? (
         <div className="space-y-4">
           <p role="alert" className="text-sm text-red-700">
-            This password reset link is invalid or missing its token.
+            This password reset link is invalid or has expired.
+            Please request a new one.
           </p>
+
           <Link
             to="/forgot-password"
             className="inline-block font-semibold text-[#5965e9] hover:underline"
@@ -110,6 +133,7 @@ export function ResetPasswordPage() {
             >
               New password
             </label>
+
             <input
               id="reset-password"
               type="password"
@@ -117,11 +141,16 @@ export function ResetPasswordPage() {
               minLength={8}
               maxLength={128}
               required
+              disabled={isSubmitting}
               value={password}
               onChange={(event) => setPassword(event.target.value)}
               placeholder="Enter your new password"
               className="w-full rounded-lg border border-[#dce2ed] bg-white px-4 py-3 text-sm text-[#111827] outline-none transition placeholder:text-[#a3adbd] focus:border-[#6975ee] focus:ring-2 focus:ring-[#6975ee]/15"
             />
+
+            <p className="mt-1 text-xs text-[#8994a8]">
+              Must be between 8 and 128 characters.
+            </p>
           </div>
 
           <div>
@@ -131,6 +160,7 @@ export function ResetPasswordPage() {
             >
               Confirm new password
             </label>
+
             <input
               id="confirm-password"
               type="password"
@@ -138,8 +168,11 @@ export function ResetPasswordPage() {
               minLength={8}
               maxLength={128}
               required
+              disabled={isSubmitting}
               value={confirmPassword}
-              onChange={(event) => setConfirmPassword(event.target.value)}
+              onChange={(event) =>
+                setConfirmPassword(event.target.value)
+              }
               placeholder="Confirm your new password"
               className="w-full rounded-lg border border-[#dce2ed] bg-white px-4 py-3 text-sm text-[#111827] outline-none transition placeholder:text-[#a3adbd] focus:border-[#6975ee] focus:ring-2 focus:ring-[#6975ee]/15"
             />
@@ -159,7 +192,9 @@ export function ResetPasswordPage() {
             disabled={isSubmitting}
             className="w-full rounded-lg bg-[#5965e9] px-4 py-3 text-sm font-semibold text-white transition hover:bg-[#4b56d4] disabled:cursor-not-allowed disabled:opacity-60"
           >
-            {isSubmitting ? 'Resetting password...' : 'Reset password'}
+            {isSubmitting
+              ? 'Resetting password...'
+              : 'Reset password'}
           </button>
         </form>
       )}
