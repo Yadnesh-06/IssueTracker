@@ -1,10 +1,21 @@
 from typing import Literal
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
 
 from app.core.database import SessionLocal
-from app.schemas import ActivityResponse
+from common.auth import CurrentUser, get_current_user
+
+from app.schemas import ActivityResponse, CommentCreate, CommentResponse
+from app.services.comment_service import (
+    create_comment,
+    publish_comment_added_best_effort,
+)
+from app.services.issue_client import (
+    IssueNotFoundError,
+    IssueServiceUnavailableError,
+    validate_issue,
+)
 from app.services.activity_query_service import get_activity
 
 router = APIRouter(tags=["Activity"])
@@ -61,3 +72,56 @@ def get_issue_activity(
                 "message": "The activity cursor is invalid",
             },
         ) from exc
+
+
+
+@router.post(
+    "/api/issues/{issue_id}/comments",
+    response_model=CommentResponse,
+    status_code=201,
+)
+def add_issue_comment(
+    issue_id: UUID,
+    payload: CommentCreate,
+    current_user: CurrentUser = Depends(get_current_user),
+    authorization: str = Header(),
+):
+    if SessionLocal is None:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "code": "SERVICE_UNAVAILABLE",
+                "message": "Database is unavailable",
+            },
+        )
+
+    try:
+        validate_issue(issue_id, authorization)
+    except IssueNotFoundError as exc:
+        raise HTTPException(
+            status_code=404,
+            detail={
+                "code": "ISSUE_NOT_FOUND",
+                "message": "Issue not found",
+            },
+        ) from exc
+    except IssueServiceUnavailableError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "code": "ISSUE_SERVICE_UNAVAILABLE",
+                "message": "Unable to validate issue",
+            },
+        ) from exc
+
+    with SessionLocal() as session:
+        comment = create_comment(
+            session,
+            issue_id=issue_id,
+            actor_id=current_user.id,
+            body=payload.body,
+        )
+
+    publish_comment_added_best_effort(comment)
+
+    return comment

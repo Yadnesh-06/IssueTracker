@@ -22,3 +22,16 @@ class ActivityResponse(BaseModel):
     items: list[ActivityEntryResponse]
     next_cursor: str | None
     worklog_total_minutes: int | None = None
+
+class CommentCreate(BaseModel):
+    body: str = Field(min_length=1, max_length=10000)
+
+
+class CommentResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    issue_id: UUID
+    actor_id: UUID
+    body: str
+    created_at: datetime
