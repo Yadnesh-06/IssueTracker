@@ -77,10 +77,12 @@ function IssueForm({ projectId, issue, listPath }: { projectId: string; issue?: 
 
     if (titleLength < 1 || titleLength > 200) {
       setValidation({ field: 'title', message: 'Enter a title with 1–200 characters.' })
+      event.currentTarget.querySelector<HTMLInputElement>('[name="title"]')?.focus()
       return
     }
     if (start && due && start > due) {
       setValidation({ field: 'dates', message: 'Start date cannot be after due date.' })
+      event.currentTarget.querySelector<HTMLInputElement>('[name="due_date"]')?.focus()
       return
     }
 

@@ -146,6 +146,7 @@
 }
 
 .work-app :focus-visible { outline: 2px solid var(--work-primary); outline-offset: 3px; }
+.work-app :is(input, select, textarea) { scroll-margin-top: calc(var(--work-header-height) + 1rem); }
 .work-error, .work-success { margin-bottom: .9rem; padding: .8rem 1rem; border: 1px solid; border-radius: .55rem; }
 .work-error { background: #fff2f2; border-color: #f5cccc; color: #93212b; }
 .work-error button { margin-top: .6rem; }
@@ -228,6 +229,7 @@
   .work-sidebar { position: static; height: auto; padding: .35rem 1rem; border-right: 0; border-bottom: 1px solid var(--work-border); }
   .work-sidebar .work-project-nav, .work-nav-label, .work-account-name { display: none; }
   .work-nav { display: flex; gap: .4rem; }
+  .work-nav a[aria-current="location"] { background: var(--work-tint); color: var(--work-primary); }
   .work-header .notification-area { position: static; }
   .work-header .notification-panel { top: 100%; right: 1rem; left: 1rem; width: auto; }
 }
@@ -289,3 +291,10 @@
 .work-editor-stack .work-error { margin: 0; }
 .work-editor-error { padding-inline: var(--work-gap); }
 .work-editor-actions { justify-content: flex-end; border-top: 1px solid var(--work-border); border-radius: 0 0 var(--work-radius) var(--work-radius); background: #f9fbfe; padding: .9rem var(--work-gap); }
+@media (min-width: 72rem) {
+  .work-project-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (min-width: 23rem) and (max-width: 42rem) {
+  .work-editor .work-form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .work-editor .work-form-grid label:has([name="assignee_id"], [name="parent_id"]) { grid-column: 1 / -1; }
+}

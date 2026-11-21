@@ -14,6 +14,7 @@ export function WorkLayout() {
   const createRoute = useMatch('/projects/:projectId/issues/new')
   const previousSearch = typeof state?.listPath === 'string' ? state.listPath.split('?')[1] : undefined
   const selectedProject = new URLSearchParams(search || previousSearch).get('project') ?? createRoute?.params.projectId
+  const inIssues = pathname.startsWith('/issues') || Boolean(createRoute)
   const queryClient = useQueryClient()
   const [isLoggingOut, setIsLoggingOut] = useState(false)
   const { data: projects } = useQuery(projectPageQuery(0))
@@ -78,7 +79,7 @@ export function WorkLayout() {
         <nav aria-label="Workspace" className="work-nav">
           <p className="work-nav-label">Workspace</p>
           <NavLink to="/projects" end><span aria-hidden="true">▦</span> Projects</NavLink>
-          <Link to="/issues" aria-current={pathname.startsWith('/issues') && !selectedProject ? 'page' : undefined}>
+          <Link to="/issues" aria-current={inIssues ? (selectedProject ? 'location' : 'page') : undefined}>
             <span aria-hidden="true">☷</span> Issues
           </Link>
         </nav>

@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { ApiError } from '../../api/ApiError'
@@ -54,6 +54,7 @@ it('validates dates, displays structured API validation, and creates an issue wi
   fireEvent.change(due, { target: { value: '2026-11-21' } })
   fireEvent.click(submit)
   expect(screen.getByRole('alert')).toHaveTextContent('Start date cannot be after due date.')
+  expect(due).toHaveFocus()
   expect(createIssue).not.toHaveBeenCalled()
 
   fireEvent.change(due, { target: { value: '2026-11-24' } })
@@ -92,7 +93,8 @@ it('populates current fields, sends only changes, and invalidates issue lists af
   expect(screen.getByLabelText('Status')).toHaveValue('done')
   fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
 
-  expect(await screen.findByText('Done', { selector: '.work-status' })).toBeInTheDocument()
+  const details = await screen.findByRole('region', { name: 'Details' })
+  expect(within(details).getByText('Done')).toBeInTheDocument()
   expect(updateIssue).toHaveBeenCalledTimes(2)
   expect(updateIssue).toHaveBeenLastCalledWith('issue-id', { status: 'done', due_date: null })
   expect(client.getQueryState(['issues', { project: 'project-id' }])?.isInvalidated).toBe(true)
