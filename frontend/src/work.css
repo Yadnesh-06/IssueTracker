@@ -81,4 +81,12 @@
 .work-table table { width: 100%; min-width: 30rem; text-align: left; }
 .work-table th, .work-table td { border-bottom: 1px solid #dce2ed; padding: .7rem; }
 .work-table td:first-child { overflow-wrap: anywhere; }
+.work-detail, .work-detail-main { display: grid; gap: 1rem; align-items: start; min-width: 0; }
+.work-detail dl > div { padding: .4rem 0; border-bottom: 1px solid #dce2ed; }
+.work-detail dt { font-weight: 650; }
+.work-detail dd, .work-description { overflow-wrap: anywhere; }
+.work-description { white-space: pre-wrap; }
+@media (min-width: 48rem) {
+  .work-detail { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
+}
 
