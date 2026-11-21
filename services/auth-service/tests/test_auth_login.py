@@ -95,7 +95,6 @@ def test_login_issues_valid_rs256_tokens(client):
     assert refresh["exp"] - refresh["iat"] == 7 * 24 * 60 * 60
 
 
-
 def test_login_rejects_invalid_credentials(client):
     response = client.post(
         "/api/auth/login",
@@ -135,6 +134,7 @@ def test_login_rejects_incorrect_password(client):
 
     assert response.status_code == 401
     assert response.json()["detail"]["code"] == "INVALID_CREDENTIALS"
+
 
 @pytest.mark.parametrize(
     "user_status",
@@ -212,6 +212,18 @@ def test_login_rejects_username_instead_of_email(client):
         "/api/auth/login",
         json={
             "username": "some_user",
+            "password": "Password123",
+        },
+    )
+
+    assert response.status_code == 422
+
+
+def test_login_rejects_username_in_email_field(client):
+    response = client.post(
+        "/api/auth/login",
+        json={
+            "email": "some_user",
             "password": "Password123",
         },
     )

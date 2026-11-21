@@ -2,9 +2,11 @@ import enum
 import uuid
 
 from sqlalchemy import (
+    Boolean,
     DateTime,
     Enum,
     Index,
+    Integer,
     String,
     func,
 )
@@ -40,6 +42,18 @@ class User(Base):
         unique=True,
     )
 
+    email_verified: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default="false",
+    )
+
+    email_verification_requested_at: Mapped[DateTime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+
     display_name: Mapped[str | None] = mapped_column(
         String(100),
         nullable=True,
@@ -65,13 +79,18 @@ class User(Base):
         nullable=False,
     )
 
+    token_version: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=0,
+        server_default="0",
+    )
+
     status: Mapped[UserStatus] = mapped_column(
         Enum(
             UserStatus,
             name="user_status",
-            values_callable=lambda enum_cls: [
-                member.value for member in enum_cls
-            ],
+            values_callable=lambda enum_cls: [member.value for member in enum_cls],
         ),
         nullable=False,
         default=UserStatus.ACTIVE,
