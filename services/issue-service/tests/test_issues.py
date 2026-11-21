@@ -13,7 +13,9 @@ from app.services.auth_client import AuthServiceUnavailableError
 from app.services.issue_service import (
     InvalidAssigneeError,
     InvalidParentIssueError,
+    IssueHasSubtasksError,
     IssueNotFoundError,
+    IssueNotReporterError,
     ParentIssueNotFoundError,
     ProjectNotFoundError,
 )
@@ -250,6 +252,58 @@ def test_get_issue_for_nonexistent_id_returns_404(stateless_client):
 
     assert response.status_code == 404
     assert response.json()["code"] == "ISSUE_NOT_FOUND"
+
+
+def test_delete_issue_requires_authentication(stateless_client):
+    response = stateless_client.delete(f"/api/issues/{uuid4()}")
+
+    assert response.status_code == 401
+
+
+def test_delete_issue_returns_204_for_authenticated_reporter(stateless_client):
+    user = authenticate_client(stateless_client)
+    issue_id = uuid4()
+
+    with patch("app.api.issues.delete_issue") as delete_mock:
+        response = stateless_client.delete(
+            f"/api/issues/{issue_id}",
+            headers=auth_headers(),
+        )
+
+    assert response.status_code == 204
+    assert response.content == b""
+    delete_mock.assert_called_once()
+    assert delete_mock.call_args.kwargs["issue_id"] == issue_id
+    assert delete_mock.call_args.kwargs["actor_id"] == user.id
+
+
+@pytest.mark.parametrize(
+    ("error", "expected_status", "expected_code"),
+    [
+        (IssueNotReporterError(), 403, "NOT_REPORTER"),
+        (IssueHasSubtasksError(), 409, "HAS_SUBTASKS"),
+        (IssueNotFoundError(), 404, "ISSUE_NOT_FOUND"),
+    ],
+)
+def test_delete_issue_maps_domain_errors(
+    stateless_client,
+    error,
+    expected_status,
+    expected_code,
+):
+    authenticate_client(stateless_client)
+
+    with patch(
+        "app.api.issues.delete_issue",
+        side_effect=error,
+    ):
+        response = stateless_client.delete(
+            f"/api/issues/{uuid4()}",
+            headers=auth_headers(),
+        )
+
+    assert response.status_code == expected_status
+    assert response.json()["code"] == expected_code
 
 
 def test_internal_issue_lookup_returns_activity_metadata(

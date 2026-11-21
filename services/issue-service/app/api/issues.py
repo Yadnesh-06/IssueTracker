@@ -4,7 +4,15 @@ from uuid import UUID
 
 from common.auth import CurrentUser, get_current_user
 from common.exceptions import AppError
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import (
+    APIRouter,
+    Depends,
+    HTTPException,
+    Query,
+    Request,
+    Response,
+    status,
+)
 from sqlalchemy.orm import Session
 
 from app.database import get_db
@@ -22,10 +30,13 @@ from app.services.issue_service import (
     InvalidAssigneeError,
     InvalidIssueUpdateError,
     InvalidParentIssueError,
+    IssueHasSubtasksError,
     IssueNotFoundError,
+    IssueNotReporterError,
     ParentIssueNotFoundError,
     ProjectNotFoundError,
     create_issue,
+    delete_issue,
     get_issue_details,
     list_issues,
     update_issue,
@@ -218,6 +229,43 @@ def get_issue_endpoint(
         )
 
     return issue
+
+
+@router.delete(
+    "/{issue_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    response_class=Response,
+)
+def delete_issue_endpoint(
+    issue_id: UUID,
+    request: Request,
+    current_user: Annotated[CurrentUser, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+) -> Response:
+    try:
+        delete_issue(
+            db=db,
+            issue_id=issue_id,
+            actor_id=current_user.id,
+            request_id=getattr(request.state, "request_id", None),
+        )
+    except IssueNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"code": "ISSUE_NOT_FOUND", "message": "Issue not found"},
+        ) from exc
+    except IssueNotReporterError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={"code": "NOT_REPORTER", "message": "Only the reporter can delete this issue"},
+        ) from exc
+    except IssueHasSubtasksError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"code": "HAS_SUBTASKS", "message": "Issues with subtasks cannot be deleted"},
+        ) from exc
+
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.post(
