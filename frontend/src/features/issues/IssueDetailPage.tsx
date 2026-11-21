@@ -1,27 +1,16 @@
 import { useQuery } from '@tanstack/react-query'
 import { Link, useLocation, useParams } from 'react-router-dom'
 import { ApiError } from '../../api/ApiError'
-import { getIssue, issuePriorities, issueStatuses, issueTypes } from '../../api/issues'
+import { issuePriorities, issueStatuses, issueTypes } from '../../api/issues'
 import { WorkError } from '../../components/WorkError'
-
-export function issueDetailQuery(id: string) {
-  return {
-    queryKey: ['issue', id],
-    queryFn: ({ signal }: { signal: AbortSignal }) => getIssue(id, signal),
-    retry: (count: number, error: Error) =>
-      count < 1 && !(error instanceof ApiError && error.status < 500),
-  }
-}
-
-export function projectIssuesPath(projectId: string) {
-  return `/issues?project=${encodeURIComponent(projectId)}`
-}
+import { issueDetailQuery } from './issueDetailQuery'
 
 export function IssueDetailPage() {
   const { issueId = '' } = useParams()
   const { state } = useLocation()
   const { data: issue, isPending, error, refetch } = useQuery(issueDetailQuery(issueId))
-  const listPath = state?.listPath ?? (issue ? projectIssuesPath(issue.project_id) : '/issues')
+  const projectPath = issue ? `/issues?project=${encodeURIComponent(issue.project_id)}` : '/issues'
+  const listPath = state?.listPath ?? projectPath
 
   if (isPending) return <p role="status">Loading issue…</p>
   if (!issue) {
@@ -53,13 +42,14 @@ export function IssueDetailPage() {
     <>
       <nav aria-label="Issue navigation" className="work-actions">
         <Link to={listPath}>Back to issues</Link>
-        <Link to={projectIssuesPath(issue.project_id)}>Project {issue.key.split('-')[0]}</Link>
+        <Link to={projectPath}>Project {issue.key.split('-')[0]}</Link>
       </nav>
       <div className="work-heading work-results">
         <div>
           <p className="work-key">{issue.key}</p>
           <h1>{issue.title}</h1>
         </div>
+        <Link className="work-primary" to="edit" state={{ listPath }}>Edit issue</Link>
       </div>
       {error && <WorkError error={error} fallback="Unable to refresh issue." retry={() => void refetch()} />}
       <div className="work-detail">

@@ -21,7 +21,7 @@
 .work-app h2 { font-size: 1.15rem; font-weight: 700; margin-bottom: .75rem; }
 .work-app a { color: #424fc5; text-decoration: underline; text-underline-offset: .2em; }
 
-.work-app button:not(.notification-bell) {
+.work-app button:not(.notification-bell, .work-primary) {
   border: 1px solid #bdc7da;
   border-radius: .5rem;
   padding: .45rem .75rem;
@@ -31,10 +31,10 @@
 
 .work-app .work-primary {
   display: inline-block;
-  border: 1px solid #4b56d4 !important;
+  border: 1px solid #4b56d4;
   border-radius: .5rem;
   padding: .45rem .75rem;
-  background: #4b56d4 !important;
+  background: #4b56d4;
   color: white;
   text-decoration: none;
 }
@@ -86,6 +86,7 @@
 .work-detail dt { font-weight: 650; }
 .work-detail dd, .work-description { overflow-wrap: anywhere; }
 .work-description { white-space: pre-wrap; }
+.work-form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: .9rem; }
 @media (min-width: 48rem) {
   .work-detail { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
 }
