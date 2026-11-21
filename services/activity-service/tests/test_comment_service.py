@@ -82,3 +82,77 @@ def test_publish_comment_added_best_effort_swallows_failure():
         side_effect=RuntimeError("RabbitMQ unavailable"),
     ):
         comment_service.publish_comment_added_best_effort(comment)
+
+
+def test_edit_comment_updates_body_and_timestamp():
+    session = MagicMock()
+    comment = SimpleNamespace(
+        id=COMMENT_ID,
+        issue_id=ISSUE_ID,
+        actor_id=ACTOR_ID,
+        entry_type="comment",
+        body="Old comment",
+        edited_at=None,
+        deleted_at=None,
+    )
+    session.scalar.return_value = comment
+
+    result = comment_service.edit_comment(
+        session, ISSUE_ID, COMMENT_ID, ACTOR_ID, "Updated comment"
+    )
+
+    assert result is comment
+    assert comment.body == "Updated comment"
+    assert comment.edited_at is not None
+    session.commit.assert_called_once()
+
+
+def test_delete_comment_sets_deleted_at():
+    session = MagicMock()
+    comment = SimpleNamespace(
+        id=COMMENT_ID,
+        issue_id=ISSUE_ID,
+        actor_id=ACTOR_ID,
+        entry_type="comment",
+        deleted_at=None,
+    )
+    session.scalar.return_value = comment
+
+    result = comment_service.delete_comment(
+        session, ISSUE_ID, COMMENT_ID, ACTOR_ID
+    )
+
+    assert result is comment
+    assert comment.deleted_at is not None
+    session.commit.assert_called_once()
+
+
+def test_edit_comment_returns_none_for_non_author():
+    session = MagicMock()
+    session.scalar.return_value = None
+
+    result = comment_service.edit_comment(
+        session,
+        ISSUE_ID,
+        COMMENT_ID,
+        UUID("55555555-5555-4555-8555-555555555555"),
+        "Unauthorized edit",
+    )
+
+    assert result is None
+    session.commit.assert_not_called()
+
+
+def test_delete_comment_returns_none_for_non_author():
+    session = MagicMock()
+    session.scalar.return_value = None
+
+    result = comment_service.delete_comment(
+        session,
+        ISSUE_ID,
+        COMMENT_ID,
+        UUID("55555555-5555-4555-8555-555555555555"),
+    )
+
+    assert result is None
+    session.commit.assert_not_called()

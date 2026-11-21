@@ -2,13 +2,15 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 from common.auth import CurrentUser, get_current_user
-from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
 
 from app.core.database import SessionLocal
 from app.schemas import ActivityResponse, CommentCreate, CommentResponse
 from app.services.activity_query_service import get_activity
 from app.services.comment_service import (
     create_comment,
+    delete_comment,
+    edit_comment,
     publish_comment_added_best_effort,
 )
 from app.services.issue_client import (
@@ -124,3 +126,81 @@ def add_issue_comment(
     publish_comment_added_best_effort(comment)
 
     return comment
+
+
+@router.patch(
+    "/api/issues/{issue_id}/comments/{comment_id}",
+    response_model=CommentResponse,
+)
+def edit_issue_comment(
+    issue_id: UUID,
+    comment_id: UUID,
+    payload: CommentCreate,
+    current_user: Annotated[CurrentUser, Depends(get_current_user)],
+):
+    if SessionLocal is None:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "code": "SERVICE_UNAVAILABLE",
+                "message": "Database is unavailable",
+            },
+        )
+
+    with SessionLocal() as session:
+        comment = edit_comment(
+            session,
+            issue_id=issue_id,
+            comment_id=comment_id,
+            actor_id=current_user.id,
+            body=payload.body,
+        )
+
+    if comment is None:
+        raise HTTPException(
+            status_code=404,
+            detail={
+                "code": "COMMENT_NOT_FOUND",
+                "message": "Comment not found",
+            },
+        )
+
+    return comment
+
+
+@router.delete(
+    "/api/issues/{issue_id}/comments/{comment_id}",
+    status_code=204,
+)
+def delete_issue_comment(
+    issue_id: UUID,
+    comment_id: UUID,
+    current_user: Annotated[CurrentUser, Depends(get_current_user)],
+):
+    if SessionLocal is None:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "code": "SERVICE_UNAVAILABLE",
+                "message": "Database is unavailable",
+            },
+        )
+
+    with SessionLocal() as session:
+        comment = delete_comment(
+            session,
+            issue_id=issue_id,
+            comment_id=comment_id,
+            actor_id=current_user.id,
+        )
+
+    if comment is None:
+        raise HTTPException(
+            status_code=404,
+            detail={
+                "code": "COMMENT_NOT_FOUND",
+                "message": "Comment not found",
+            },
+        )
+
+    return Response(status_code=204)

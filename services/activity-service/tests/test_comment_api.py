@@ -155,3 +155,96 @@ def test_add_comment_rejects_empty_body(client):
     )
 
     assert response.status_code == 422
+
+
+def test_edit_comment_returns_updated_comment(client, monkeypatch):
+    mock_session(monkeypatch)
+    comment = SimpleNamespace(
+        id=COMMENT_ID,
+        issue_id=ISSUE_ID,
+        actor_id=ACTOR_ID,
+        body="Updated comment",
+        created_at=datetime(2026, 11, 21, 5, 0, tzinfo=UTC),
+        edited_at=datetime(2026, 11, 21, 6, 0, tzinfo=UTC),
+    )
+
+    monkeypatch.setattr(
+        activity_api,
+        "edit_comment",
+        MagicMock(return_value=comment),
+    )
+
+    response = client.patch(
+        f"/api/issues/{ISSUE_ID}/comments/{COMMENT_ID}",
+        json={"body": "Updated comment"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["body"] == "Updated comment"
+
+
+def test_edit_comment_rejects_non_author(client, monkeypatch):
+    mock_session(monkeypatch)
+
+    monkeypatch.setattr(
+        activity_api,
+        "edit_comment",
+        MagicMock(return_value=None),
+    )
+
+    response = client.patch(
+        f"/api/issues/{ISSUE_ID}/comments/{COMMENT_ID}",
+        json={"body": "Unauthorized edit"},
+    )
+
+    assert response.status_code == 404
+    assert response.json()["code"] == "COMMENT_NOT_FOUND"
+
+
+def test_delete_comment_returns_204(client, monkeypatch):
+    mock_session(monkeypatch)
+
+    monkeypatch.setattr(
+        activity_api,
+        "delete_comment",
+        MagicMock(return_value=SimpleNamespace(id=COMMENT_ID)),
+    )
+
+    response = client.delete(
+        f"/api/issues/{ISSUE_ID}/comments/{COMMENT_ID}",
+    )
+
+    assert response.status_code == 204
+    assert response.content == b""
+
+
+def test_delete_comment_rejects_non_author(client, monkeypatch):
+    mock_session(monkeypatch)
+
+    monkeypatch.setattr(
+        activity_api,
+        "delete_comment",
+        MagicMock(return_value=None),
+    )
+
+    response = client.delete(
+        f"/api/issues/{ISSUE_ID}/comments/{COMMENT_ID}",
+    )
+
+    assert response.status_code == 404
+    assert response.json()["code"] == "COMMENT_NOT_FOUND"
+
+
+@pytest.mark.parametrize("method", ["patch", "delete"])
+def test_comment_modification_rejects_missing_authentication(method):
+    app.dependency_overrides.clear()
+    client = TestClient(app)
+
+    url = f"/api/issues/{ISSUE_ID}/comments/{COMMENT_ID}"
+
+    if method == "patch":
+        response = client.patch(url, json={"body": "Updated comment"})
+    else:
+        response = client.delete(url)
+
+    assert response.status_code == 401

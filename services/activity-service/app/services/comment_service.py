@@ -1,10 +1,12 @@
 import json
 import logging
 import os
+from datetime import UTC, datetime
 from uuid import UUID
 
 import pika
 from common.events import build_event
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models import TimelineEntry
@@ -89,3 +91,59 @@ def publish_comment_added_best_effort(comment: TimelineEntry) -> None:
             "Failed to publish comment.added event for comment %s",
             comment.id,
         )
+
+
+def edit_comment(
+    session: Session,
+    issue_id: UUID,
+    comment_id: UUID,
+    actor_id: UUID,
+    body: str,
+) -> TimelineEntry | None:
+    comment = session.scalar(
+        select(TimelineEntry).where(
+            TimelineEntry.id == comment_id,
+            TimelineEntry.issue_id == issue_id,
+            TimelineEntry.entry_type == "comment",
+            TimelineEntry.actor_id == actor_id,
+            TimelineEntry.deleted_at.is_(None),
+        )
+    )
+
+    if comment is None:
+        return None
+
+    comment.body = body
+    comment.edited_at = datetime.now(UTC)
+
+    session.commit()
+    session.refresh(comment)
+
+    return comment
+
+
+def delete_comment(
+    session: Session,
+    issue_id: UUID,
+    comment_id: UUID,
+    actor_id: UUID,
+) -> TimelineEntry | None:
+    comment = session.scalar(
+        select(TimelineEntry).where(
+            TimelineEntry.id == comment_id,
+            TimelineEntry.issue_id == issue_id,
+            TimelineEntry.entry_type == "comment",
+            TimelineEntry.actor_id == actor_id,
+            TimelineEntry.deleted_at.is_(None),
+        )
+    )
+
+    if comment is None:
+        return None
+
+    comment.deleted_at = datetime.now(UTC)
+
+    session.commit()
+    session.refresh(comment)
+
+    return comment
