@@ -1,4 +1,3 @@
-
 import uuid
 
 import pytest
@@ -7,13 +6,19 @@ from app.models.user import User, UserStatus
 from common.auth import CurrentUser, get_current_user
 
 
+@pytest.fixture
+def search_token():
+    """Generate a unique search term for each test."""
+    return f"srch{uuid.uuid4().hex[:12]}"
+
+
 def create_user(
     db_session,
     username=None,
     display_name="Test User",
     status=UserStatus.ACTIVE,
 ):
-    suffix = uuid.uuid4().hex[:10]
+    suffix = uuid.uuid4().hex[:12]
 
     user = User(
         username=username or f"search{suffix}",
@@ -41,124 +46,190 @@ def authenticate_client(client, user):
 # --------------------------------------------------
 
 
-def test_search_matches_display_name(client, db_session):
+def test_search_matches_display_name(
+    client,
+    db_session,
+    search_token,
+):
+    display_name = f"{search_token} Alice Johnson"
+
     user = create_user(
         db_session,
-        username="patil123",
-        display_name="Yadnesh Patil",
+        display_name=display_name,
     )
 
     authenticate_client(client, user)
 
-    response = client.get("/api/users/search?q=yad")
+    response = client.get(
+        f"/api/users/search?q={search_token}"
+    )
 
     assert response.status_code == 200
 
     users = response.json()["users"]
 
     assert len(users) == 1
-    assert users[0]["username"] == "patil123"
-    assert users[0]["display_name"] == "Yadnesh Patil"
+    assert users[0]["username"] == user.username
+    assert users[0]["display_name"] == display_name
 
 
 def test_search_display_name_is_case_insensitive(
     client,
     db_session,
+    search_token,
 ):
+    display_name = f"{search_token} Alice Johnson"
+
     user = create_user(
         db_session,
-        username="patil123",
-        display_name="Yadnesh Patil",
+        display_name=display_name,
     )
 
     authenticate_client(client, user)
 
-    response = client.get("/api/users/search?q=YAD")
+    response = client.get(
+        f"/api/users/search?q={search_token.upper()}"
+    )
 
     assert response.status_code == 200
 
     users = response.json()["users"]
 
     assert len(users) == 1
-    assert users[0]["display_name"] == "Yadnesh Patil"
+    assert users[0]["display_name"] == display_name
 
 
 def test_search_returns_username_and_display_name(
     client,
     db_session,
+    search_token,
 ):
+    username = f"{search_token}user"
+    display_name = "Alice Johnson"
+
     user = create_user(
         db_session,
-        username="yadnesh123",
-        display_name="Yadnesh Patil",
+        username=username,
+        display_name=display_name,
     )
 
     authenticate_client(client, user)
 
-    response = client.get("/api/users/search?q=yad")
+    response = client.get(
+        f"/api/users/search?q={search_token}"
+    )
 
     assert response.status_code == 200
 
-    result = response.json()["users"][0]
+    users = response.json()["users"]
+
+    assert len(users) == 1
+
+    result = users[0]
 
     assert result["id"] == str(user.id)
-    assert result["username"] == "yadnesh123"
-    assert result["display_name"] == "Yadnesh Patil"
+    assert result["username"] == username
+    assert result["display_name"] == display_name
 
 
 def test_search_supports_users_without_display_name(
     client,
     db_session,
+    search_token,
 ):
+    username = f"{search_token}user"
+
     user = create_user(
         db_session,
-        username="yadnesh123",
+        username=username,
         display_name=None,
     )
 
     authenticate_client(client, user)
 
-    response = client.get("/api/users/search?q=yad")
+    response = client.get(
+        f"/api/users/search?q={search_token}"
+    )
 
     assert response.status_code == 200
 
-    result = response.json()["users"][0]
+    users = response.json()["users"]
 
-    assert result["username"] == "yadnesh123"
+    assert len(users) == 1
+
+    result = users[0]
+
+    assert result["username"] == username
     assert result["display_name"] is None
 
 
-def test_search_returns_matching_active_users(client, db_session):
-    user1 = create_user(db_session, username="yadnesh")
-    create_user(db_session, username="yadnesh_dev")
-    create_user(db_session, username="vishwanth")
+def test_search_returns_matching_active_users(
+    client,
+    db_session,
+    search_token,
+):
+    username1 = f"{search_token}one"
+    username2 = f"{search_token}two"
+    other_username = f"other{uuid.uuid4().hex[:12]}"
+
+    user1 = create_user(
+        db_session,
+        username=username1,
+    )
+
+    create_user(
+        db_session,
+        username=username2,
+    )
+
+    create_user(
+        db_session,
+        username=other_username,
+    )
 
     authenticate_client(client, user1)
 
-    response = client.get("/api/users/search?q=yad")
+    response = client.get(
+        f"/api/users/search?q={search_token}"
+    )
 
     assert response.status_code == 200
-
-    data = response.json()
 
     returned_usernames = [
-        user["username"] for user in data["users"]
+        user["username"]
+        for user in response.json()["users"]
     ]
 
-    assert "yadnesh" in returned_usernames
-    assert "yadnesh_dev" in returned_usernames
-    assert "vishwanth" not in returned_usernames
+    assert username1 in returned_usernames
+    assert username2 in returned_usernames
+    assert other_username not in returned_usernames
+    assert len(returned_usernames) == 2
 
 
-def test_search_is_case_insensitive(client, db_session):
-    user = create_user(db_session, username="Yadnesh")
+def test_search_is_case_insensitive(
+    client,
+    db_session,
+    search_token,
+):
+    username = f"{search_token.upper()}User"
+
+    user = create_user(
+        db_session,
+        username=username,
+    )
+
     authenticate_client(client, user)
 
-    response = client.get("/api/users/search?q=yad")
+    response = client.get(
+        f"/api/users/search?q={search_token.lower()}"
+    )
 
     assert response.status_code == 200
-    assert len(response.json()["users"]) == 1
-    assert response.json()["users"][0]["username"] == "Yadnesh"
+
+    users = response.json()["users"]
+
+    assert len(users) == 1
+    assert users[0]["username"] == username
 
 
 @pytest.mark.parametrize(
@@ -172,21 +243,27 @@ def test_search_excludes_inactive_users(
     client,
     db_session,
     account_status,
+    search_token,
 ):
+    active_username = f"{search_token}active"
+    inactive_username = f"{search_token}inactive"
+
     active_user = create_user(
         db_session,
-        username="searchactive",
+        username=active_username,
     )
 
     create_user(
         db_session,
-        username="searchinactive",
+        username=inactive_username,
         status=account_status,
     )
 
     authenticate_client(client, active_user)
 
-    response = client.get("/api/users/search?q=search")
+    response = client.get(
+        f"/api/users/search?q={search_token}"
+    )
 
     assert response.status_code == 200
 
@@ -195,20 +272,34 @@ def test_search_excludes_inactive_users(
         for user in response.json()["users"]
     ]
 
-    assert "searchactive" in returned_usernames
-    assert "searchinactive" not in returned_usernames
+    assert active_username in returned_usernames
+    assert inactive_username not in returned_usernames
 
 
-def test_search_respects_result_limit(client, db_session):
-    user = create_user(db_session, username="limituser1")
+def test_search_respects_result_limit(
+    client,
+    db_session,
+    search_token,
+):
+    user = create_user(
+        db_session,
+        username=f"{search_token}one",
+    )
 
-    create_user(db_session, username="limituser2")
-    create_user(db_session, username="limituser3")
+    create_user(
+        db_session,
+        username=f"{search_token}two",
+    )
+
+    create_user(
+        db_session,
+        username=f"{search_token}three",
+    )
 
     authenticate_client(client, user)
 
     response = client.get(
-        "/api/users/search?q=limit&limit=2"
+        f"/api/users/search?q={search_token}&limit=2"
     )
 
     assert response.status_code == 200
@@ -227,7 +318,10 @@ def test_search_rejects_query_shorter_than_two_characters(
     assert response.status_code == 422
 
 
-def test_search_rejects_limit_above_maximum(client, db_session):
+def test_search_rejects_limit_above_maximum(
+    client,
+    db_session,
+):
     user = create_user(db_session)
     authenticate_client(client, user)
 
@@ -248,7 +342,11 @@ def test_search_without_authentication_returns_401(client):
 # Batch user lookup
 # --------------------------------------------------
 
-def test_batch_lookup_returns_active_usernames(client, db_session):
+
+def test_batch_lookup_returns_active_usernames(
+    client,
+    db_session,
+):
     user1 = create_user(db_session)
     user2 = create_user(db_session)
 
@@ -330,7 +428,10 @@ def test_batch_lookup_masks_inactive_users(
     assert "username" not in inactive_result
 
 
-def test_batch_lookup_omits_unknown_user_ids(client, db_session):
+def test_batch_lookup_omits_unknown_user_ids(
+    client,
+    db_session,
+):
     user = create_user(db_session)
     unknown_id = uuid.uuid4()
 
@@ -354,7 +455,10 @@ def test_batch_lookup_omits_unknown_user_ids(client, db_session):
     assert users[0]["id"] == str(user.id)
 
 
-def test_batch_lookup_removes_duplicate_ids(client, db_session):
+def test_batch_lookup_removes_duplicate_ids(
+    client,
+    db_session,
+):
     user1 = create_user(db_session)
     user2 = create_user(db_session)
 
@@ -385,7 +489,10 @@ def test_batch_lookup_removes_duplicate_ids(client, db_session):
     ]
 
 
-def test_batch_lookup_rejects_empty_user_ids(client, db_session):
+def test_batch_lookup_rejects_empty_user_ids(
+    client,
+    db_session,
+):
     user = create_user(db_session)
     authenticate_client(client, user)
 
@@ -417,7 +524,10 @@ def test_batch_lookup_rejects_more_than_100_ids(
     assert response.status_code == 422
 
 
-def test_batch_lookup_rejects_invalid_uuid(client, db_session):
+def test_batch_lookup_rejects_invalid_uuid(
+    client,
+    db_session,
+):
     user = create_user(db_session)
     authenticate_client(client, user)
 
@@ -431,10 +541,16 @@ def test_batch_lookup_rejects_invalid_uuid(client, db_session):
     assert response.status_code == 422
 
 
-def test_batch_lookup_without_authentication_returns_401(client):
+def test_batch_lookup_without_authentication_returns_401(
+    client,
+):
     response = client.post(
         "/api/users/batch",
-        json={"user_ids": [str(uuid.uuid4())]},
+        json={
+            "user_ids": [
+                str(uuid.uuid4())
+            ]
+        },
     )
 
     assert response.status_code == 401

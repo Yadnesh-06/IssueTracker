@@ -1,0 +1,207 @@
+from datetime import date, datetime
+from decimal import Decimal
+from uuid import UUID
+
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    field_validator,
+    model_validator,
+)
+
+from app.models import IssuePriority, IssueStatus, IssueType
+
+
+class IssueCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    project_id: UUID
+    type: IssueType
+    title: str = Field(min_length=1, max_length=200)
+    description: str | None = None
+    priority: IssuePriority = IssuePriority.NONE
+    assignee_id: UUID | None = None
+    parent_id: UUID | None = None
+    labels: list[str] = Field(default_factory=list)
+    story_points: Decimal | None = Field(default=None, ge=0)
+    start_date: date | None = None
+    due_date: date | None = None
+
+    @model_validator(mode="after")
+    def validate_dates(self):
+        if (
+            self.start_date is not None
+            and self.due_date is not None
+            and self.start_date > self.due_date
+        ):
+            raise ValueError("Start date cannot be after due date")
+
+        return self
+
+
+class IssuePatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    project_id: UUID | None = Field(default=None, exclude=True)
+    parent_id: UUID | None = Field(default=None, exclude=True)
+    type: IssueType | None = None
+    title: str | None = Field(default=None, min_length=1, max_length=200)
+    description: str | None = None
+    status: IssueStatus | None = None
+    priority: IssuePriority | None = None
+    assignee_id: UUID | None = None
+    labels: list[str] | None = None
+    story_points: Decimal | None = Field(
+        default=None,
+        ge=0,
+        le=Decimal("9999.9"),
+    )
+    start_date: date | None = None
+    due_date: date | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def reject_null_non_nullable_fields(cls, value):
+        if isinstance(value, dict):
+            invalid_fields = [
+                field
+                for field in ("type", "title", "status", "priority", "labels")
+                if field in value and value[field] is None
+            ]
+            if invalid_fields:
+                raise ValueError(
+                    f"Fields cannot be null: {', '.join(invalid_fields)}"
+                )
+
+        return value
+
+    @field_validator("labels", mode="before")
+    @classmethod
+    def normalize_labels(cls, value):
+        if value is None or not isinstance(value, list):
+            return value
+        if not all(isinstance(label, str) for label in value):
+            return value
+
+        labels = sorted({label.strip().lower() for label in value})
+        if len(labels) > 10:
+            raise ValueError("At most 10 labels are allowed")
+        if any(not 1 <= len(label) <= 30 for label in labels):
+            raise ValueError("Labels must be between 1 and 30 characters")
+
+        return labels
+
+
+class IssueReplace(IssuePatch):
+    type: IssueType
+    title: str = Field(min_length=1, max_length=200)
+    description: str | None
+    status: IssueStatus
+    priority: IssuePriority
+    assignee_id: UUID | None
+    labels: list[str]
+    story_points: Decimal | None = Field(ge=0, le=Decimal("9999.9"))
+    start_date: date | None
+    due_date: date | None
+
+
+class IssueResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    project_id: UUID
+    number: int
+    key: str
+    type: IssueType
+    title: str
+    description: str | None
+    status: IssueStatus
+    priority: IssuePriority
+    reporter_id: UUID
+    assignee_id: UUID | None
+    parent_id: UUID | None
+    labels: list[str]
+    story_points: Decimal | None
+    start_date: date | None
+    due_date: date | None
+    rank: str
+    created_at: datetime
+    updated_at: datetime
+
+
+class IssueInternalLookup(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    project_id: UUID
+    key: str
+    title: str
+    type: IssueType
+    status: IssueStatus
+    priority: IssuePriority
+    assignee_id: UUID | None
+    parent_id: UUID | None
+
+
+class IssueListItem(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    key: str
+    type: IssueType
+    title: str
+    status: IssueStatus
+    priority: IssuePriority
+    assignee_id: UUID | None
+    reporter_id: UUID
+    parent_id: UUID | None
+    parent_key: str | None
+    labels: list[str]
+    story_points: Decimal | None
+    due_date: date | None
+    rank: str
+    updated_at: datetime
+
+
+class IssueListResponse(BaseModel):
+    items: list[IssueListItem]
+    total: int
+    limit: int
+    offset: int
+
+
+class IssueSubtaskResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    key: str
+    title: str
+    status: IssueStatus
+    assignee_id: UUID | None
+    type: IssueType
+
+
+class IssueDetail(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    key: str
+    type: IssueType
+    title: str
+    status: IssueStatus
+    priority: IssuePriority
+    assignee_id: UUID | None
+    reporter_id: UUID
+    parent_id: UUID | None
+    parent_key: str | None
+    labels: list[str]
+    story_points: Decimal | None
+    due_date: date | None
+    rank: str
+    updated_at: datetime
+    project_id: UUID
+    description: str | None
+    start_date: date | None
+    created_at: datetime
+    subtasks: list[IssueSubtaskResponse]
