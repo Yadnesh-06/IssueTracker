@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.security import hash_password
+from app.database import SessionLocal
 from app.models.password_reset import PasswordResetToken
 from app.models.refresh_session import RefreshSession
 from app.models.user import User, UserStatus
@@ -19,6 +20,7 @@ from app.schemas.auth_schema import (
 )
 from app.services.email_service import (
     EmailDeliveryError,
+    EmailDeliveryUncertainError,
     send_password_reset_email,
 )
 from app.services.email_verification_service import (
@@ -124,9 +126,15 @@ def request_password_reset(
             reset_url,
         )
 
+    except EmailDeliveryUncertainError:
+        # SES may already have accepted the message.
+        # Preserve the token until its normal expiration.
+        logger.warning("Password reset email delivery uncertain; reset token retained")
+        return
+
     except EmailDeliveryError:
-        # A delivery failure must not leave the newly issued
-        # token usable when the email was not delivered.
+        # A confirmed delivery failure should invalidate
+        # only the newly issued reset token.
         try:
             db.execute(
                 update(PasswordResetToken)
@@ -145,6 +153,27 @@ def request_password_reset(
             logger.error("Could not invalidate reset token after SMTP failure")
 
         logger.warning("Password reset email delivery unsuccessful")
+
+
+def process_password_reset_request(
+    data: ForgotPasswordRequest,
+) -> None:
+    """Process a recovery request with an independent database session."""
+
+    try:
+        with SessionLocal() as db:
+            request_password_reset(db, data)
+
+    except (
+        SQLAlchemyError,
+        EmailVerificationError,
+        EmailDeliveryError,
+        EmailDeliveryUncertainError,
+    ) as exc:
+        logger.error(
+            "Background password reset processing failed: %s",
+            type(exc).__name__,
+        )
 
 
 def reset_password(db: Session, data: ResetPasswordRequest) -> None:

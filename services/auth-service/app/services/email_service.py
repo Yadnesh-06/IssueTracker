@@ -11,7 +11,11 @@ logger = logging.getLogger(__name__)
 
 
 class EmailDeliveryError(Exception):
-    """Raised when an email cannot be delivered."""
+    """Raised when email submission definitively fails."""
+
+
+class EmailDeliveryUncertainError(Exception):
+    """Raised when SMTP acceptance cannot be determined."""
 
 
 def send_password_reset_email(recipient: str, reset_url: str) -> None:
@@ -49,7 +53,10 @@ def send_password_reset_email(recipient: str, reset_url: str) -> None:
     )
 
     tls_context = ssl.create_default_context()
+
     accepted = False
+    sending_started = False
+    definitely_rejected = False
 
     try:
         if settings.SMTP_USE_STARTTLS:
@@ -77,23 +84,51 @@ def send_password_reset_email(recipient: str, reset_url: str) -> None:
                 settings.SMTP_PASSWORD,
             )
 
-            refused = smtp.send_message(message)
+            sending_started = True
+
+            try:
+                refused = smtp.send_message(message)
+
+            except (
+                smtplib.SMTPRecipientsRefused,
+                smtplib.SMTPSenderRefused,
+                smtplib.SMTPDataError,
+            ):
+                definitely_rejected = True
+                raise
 
             if refused:
-                raise EmailDeliveryError("The SMTP recipient was rejected.")
+                definitely_rejected = True
+
+                raise EmailDeliveryError(
+                    "The SMTP recipient was rejected."
+                )
 
             accepted = True
 
     except (smtplib.SMTPException, OSError, ValueError) as exc:
         if accepted:
             logger.warning(
-                "SMTP connection closed unsuccessfully after email acceptance"
+                "SMTP connection closed unsuccessfully "
+                "after email acceptance"
             )
             return
+
+        if sending_started and not definitely_rejected:
+            logger.warning(
+                "Password reset SMTP delivery outcome is uncertain: %s",
+                type(exc).__name__,
+            )
+
+            raise EmailDeliveryUncertainError(
+                "SMTP email acceptance could not be confirmed."
+            ) from exc
 
         logger.warning(
             "Password reset SMTP delivery failed: %s",
             type(exc).__name__,
         )
 
-        raise EmailDeliveryError("Unable to deliver the password reset email.") from exc
+        raise EmailDeliveryError(
+            "Unable to deliver the password reset email."
+        ) from exc
