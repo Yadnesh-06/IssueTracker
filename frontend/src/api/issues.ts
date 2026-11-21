@@ -1,0 +1,68 @@
+import { apiFetch } from './client'
+
+export type IssueStatus = 'todo' | 'in_progress' | 'in_review' | 'done'
+export type IssuePriority = 'none' | 'low' | 'medium' | 'high'
+export type IssueType = 'task' | 'story' | 'bug'
+
+export interface IssueListItem {
+  id: string
+  key: string
+  type: IssueType
+  title: string
+  status: IssueStatus
+  priority: IssuePriority
+  assignee_id: string | null
+  reporter_id: string
+  parent_id: string | null
+  parent_key: string | null
+  sprint_id: string | null
+  labels: string[]
+  story_points: number | null
+  due_date: string | null
+  rank: string
+  updated_at: string
+}
+
+interface IssueListResponse {
+  items: IssueListItem[]
+  total: number
+  limit: number
+  offset: number
+}
+
+export interface IssueFilter {
+  projectId: string
+  sprint?: string
+}
+
+export async function getProjectIssues({
+  projectId,
+  sprint,
+}: IssueFilter): Promise<IssueListItem[]> {
+  const limit = 100
+  const params = new URLSearchParams({
+    project: projectId,
+    limit: String(limit),
+    offset: '0',
+    order: 'rank',
+  })
+
+  if (sprint) {
+    params.set('sprint', sprint)
+  }
+
+  const firstPage = await apiFetch<IssueListResponse>(
+    `/api/issues?${params.toString()}`,
+  )
+  const items = [...firstPage.items]
+
+  for (let offset = firstPage.limit; offset < firstPage.total; offset += limit) {
+    params.set('offset', String(offset))
+    const page = await apiFetch<IssueListResponse>(
+      `/api/issues?${params.toString()}`,
+    )
+    items.push(...page.items)
+  }
+
+  return items
+}
