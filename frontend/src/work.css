@@ -71,4 +71,14 @@
 .work-rows li + li { border-top: 1px solid #dce2ed; }
 .work-key { font-family: ui-monospace, monospace; color: #526079; flex-shrink: 0; }
 .work-pagination { justify-content: flex-end; margin-top: 1rem; }
+.work-filters { display: flex; flex-wrap: wrap; gap: 1rem 2rem; }
+.work-filters fieldset { gap: .3rem; }
+.work-filters legend { margin-bottom: .3rem; font-weight: 700; }
+.work-filters label { display: flex; align-items: center; font-weight: 400; }
+.work-filters input { width: auto; accent-color: #4b56d4; }
+.work-results { margin-top: 1rem; }
+.work-table { overflow-x: auto; }
+.work-table table { width: 100%; min-width: 30rem; text-align: left; }
+.work-table th, .work-table td { border-bottom: 1px solid #dce2ed; padding: .7rem; }
+.work-table td:first-child { overflow-wrap: anywhere; }
 

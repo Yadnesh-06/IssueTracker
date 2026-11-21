@@ -2,6 +2,7 @@ import { createBrowserRouter, Navigate } from 'react-router-dom'
 
 import { WorkLayout } from './components/WorkLayout'
 import { ProjectsPage } from './features/projects/ProjectsPage'
+import { IssueListPage } from './features/issues/IssueListPage'
 import './work.css'
 
 import { ProtectedRoute } from './auth/ProtectedRoute'
@@ -28,7 +29,10 @@ export const router = createBrowserRouter([
     children: [
       {
         element: <WorkLayout />,
-        children: [{ path: '/projects', element: <ProjectsPage /> }],
+        children: [
+          { path: '/projects', element: <ProjectsPage /> },
+          { path: '/issues', element: <IssueListPage /> },
+        ],
       },
     ],
   },
