@@ -14,6 +14,8 @@ from app.models import (
     IssueType,
     OutboxEvent,
     Project,
+    Sprint,
+    SprintState,
 )
 from app.repositories.issue_repository import (
     add_issue,
@@ -75,6 +77,10 @@ class IssueHasSubtasksError(Exception):
     pass
 
 
+class InvalidSprintAssignmentError(Exception):
+    pass
+
+
 EDITABLE_ISSUE_FIELDS = (
     "type",
     "title",
@@ -86,6 +92,7 @@ EDITABLE_ISSUE_FIELDS = (
     "story_points",
     "start_date",
     "due_date",
+    "sprint_id",
 )
 
 
@@ -113,9 +120,7 @@ def get_issue_details(db: Session, issue_id: UUID) -> IssueDetail | None:
         return None
 
     parent = (
-        get_issue_by_id(db, issue.parent_id)
-        if issue.parent_id is not None
-        else None
+        get_issue_by_id(db, issue.parent_id) if issue.parent_id is not None else None
     )
     issue_data = IssueResponse.model_validate(issue).model_dump()
 
@@ -156,6 +161,9 @@ def list_issues(
     order: str,
     limit: int,
     offset: int,
+    sprint_id: UUID | None = None,
+    backlog_only: bool = False,
+    active_sprint_only: bool = False,
 ) -> IssueListResponse:
     rows, total = query_issues(
         db,
@@ -168,6 +176,9 @@ def list_issues(
         label=label,
         parent_id=parent_id,
         query=query,
+        sprint_id=sprint_id,
+        backlog_only=backlog_only,
+        active_sprint_only=active_sprint_only,
         order=order,
         limit=limit,
         offset=offset,
@@ -177,9 +188,7 @@ def list_issues(
     for issue, parent_key in rows:
         issue_data = IssueResponse.model_validate(issue).model_dump()
         items.append(
-            IssueListItem.model_validate(
-                {**issue_data, "parent_key": parent_key}
-            )
+            IssueListItem.model_validate({**issue_data, "parent_key": parent_key})
         )
 
     return IssueListResponse(
@@ -211,13 +220,24 @@ def update_issue(
             and new_due_date is not None
             and new_start_date > new_due_date
         ):
-            raise InvalidIssueUpdateError(
-                "Start date cannot be after due date"
-            )
+            raise InvalidIssueUpdateError("Start date cannot be after due date")
 
         new_type = updates.get("type", issue.type)
         if issue.parent_id is not None and new_type != IssueType.TASK:
             raise InvalidParentIssueError()
+
+        if "sprint_id" in updates and updates["sprint_id"] is not None:
+            sprint = db.scalar(
+                select(Sprint)
+                .where(Sprint.id == updates["sprint_id"])
+                .with_for_update()
+            )
+            if (
+                sprint is None
+                or sprint.project_id != issue.project_id
+                or sprint.state == SprintState.COMPLETED
+            ):
+                raise InvalidSprintAssignmentError()
 
         changes = []
         for field in EDITABLE_ISSUE_FIELDS:
@@ -302,6 +322,22 @@ def create_issue(
 
             parent_key = parent.key
 
+        sprint_id = data.sprint_id
+        if data.parent_id is not None:
+            if sprint_id is not None and sprint_id != parent.sprint_id:
+                raise InvalidSprintAssignmentError()
+            sprint_id = parent.sprint_id
+        if sprint_id is not None:
+            sprint = db.scalar(
+                select(Sprint).where(Sprint.id == sprint_id).with_for_update()
+            )
+            if (
+                sprint is None
+                or sprint.project_id != data.project_id
+                or sprint.state == SprintState.COMPLETED
+            ):
+                raise InvalidSprintAssignmentError()
+
         if data.assignee_id is not None and not validate_assignee(
             data.assignee_id,
         ):
@@ -320,9 +356,7 @@ def create_issue(
             .order_by(Issue.rank, Issue.id)
         ).all()
 
-        last_rank = (
-            existing_issues[-1].rank if existing_issues else None
-        )
+        last_rank = existing_issues[-1].rank if existing_issues else None
 
         try:
             new_rank = rank_between(last_rank, None)
@@ -339,9 +373,7 @@ def create_issue(
 
             db.flush()
 
-            last_rank = (
-                existing_issues[-1].rank if existing_issues else None
-            )
+            last_rank = existing_issues[-1].rank if existing_issues else None
             new_rank = rank_between(last_rank, None)
 
         issue = Issue(
@@ -356,6 +388,7 @@ def create_issue(
             reporter_id=reporter_id,
             assignee_id=data.assignee_id,
             parent_id=data.parent_id,
+            sprint_id=sprint_id,
             labels=data.labels,
             story_points=data.story_points,
             start_date=data.start_date,
@@ -379,14 +412,9 @@ def create_issue(
                 "priority": issue.priority.value,
                 "reporter_id": str(issue.reporter_id),
                 "actor_id": str(reporter_id),
-                "assignee_id": (
-                    str(issue.assignee_id)
-                    if issue.assignee_id
-                    else None
-                ),
-                "parent_id": (
-                    str(issue.parent_id) if issue.parent_id else None
-                ),
+                "assignee_id": (str(issue.assignee_id) if issue.assignee_id else None),
+                "parent_id": (str(issue.parent_id) if issue.parent_id else None),
+                "sprint_id": str(issue.sprint_id) if issue.sprint_id else None,
                 "parent_key": parent_key,
             },
         )

@@ -1,4 +1,3 @@
-
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
@@ -66,6 +65,7 @@ def make_issue(reporter_id):
         reporter_id=reporter_id,
         assignee_id=None,
         parent_id=None,
+        sprint_id=None,
         labels=[],
         story_points=Decimal(3),
         start_date=None,
@@ -81,10 +81,7 @@ def make_issue(reporter_id):
 @pytest.fixture
 def issue_list_data(db_session):
     def project_key():
-        suffix = "".join(
-            chr(ord("A") + int(char, 16))
-            for char in uuid4().hex[:6]
-        )
+        suffix = "".join(chr(ord("A") + int(char, 16)) for char in uuid4().hex[:6])
         return f"P{suffix}"
 
     project = Project(
@@ -196,10 +193,7 @@ def test_create_issue_returns_201(client):
     assert response.json()["number"] == 1
 
     create_issue_mock.assert_called_once()
-    assert (
-        create_issue_mock.call_args.kwargs["reporter_id"]
-        == user.id
-    )
+    assert create_issue_mock.call_args.kwargs["reporter_id"] == user.id
 
 
 def test_get_issue_returns_details(stateless_client):
@@ -230,7 +224,7 @@ def test_get_issue_returns_details(stateless_client):
     assert response.json()["id"] == str(issue.id)
     assert response.json()["parent_key"] == "PARENT-1"
     assert response.json()["subtasks"][0]["key"] == "TEST-2"
-    assert "sprint_id" not in response.json()
+    assert response.json()["sprint_id"] is None
     assert "number" not in response.json()
     get_issue_mock.assert_called_once()
 
@@ -405,7 +399,7 @@ def test_list_issues_returns_snake_case_page_with_parent_key(
     assert item["parent_key"] == issue_list_data["parent"].key
     assert "assignee_id" in item
     assert "assigneeId" not in item
-    assert "sprint_id" not in item
+    assert item["sprint_id"] is None
 
 
 def test_list_issues_default_order_and_maximum_limit(
@@ -581,7 +575,7 @@ def test_list_issues_without_authentication_returns_401(stateless_client):
         ({"limit": 101}, "VALIDATION_ERROR"),
         ({"offset": -1}, "VALIDATION_ERROR"),
         ({"assignee": "not-a-uuid"}, "INVALID_ASSIGNEE_FILTER"),
-        ({"sprint": "none"}, "SPRINT_FILTER_UNAVAILABLE"),
+        ({"sprint": "not-a-uuid"}, "INVALID_SPRINT_FILTER"),
         ({"status": "unknown"}, "VALIDATION_ERROR"),
     ],
 )

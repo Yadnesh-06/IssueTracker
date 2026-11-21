@@ -1,4 +1,3 @@
-
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -30,6 +29,7 @@ from app.services.issue_service import (
     InvalidAssigneeError,
     InvalidIssueUpdateError,
     InvalidParentIssueError,
+    InvalidSprintAssignmentError,
     IssueHasSubtasksError,
     IssueNotFoundError,
     IssueNotReporterError,
@@ -65,12 +65,26 @@ def list_issues_endpoint(
     offset: Annotated[int, Query(ge=0)] = 0,
     sprint: str | None = None,
 ) -> IssueListResponse:
-    if sprint is not None:
+    sprint_id = None
+    backlog_only = sprint == "none"
+    active_sprint_only = sprint == "active"
+    if sprint is not None and sprint not in {"none", "active"}:
+        try:
+            sprint_id = UUID(sprint)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail={
+                    "code": "INVALID_SPRINT_FILTER",
+                    "message": "Sprint must be 'none', 'active', or a UUID",
+                },
+            ) from exc
+    if active_sprint_only and project is None:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail={
-                "code": "SPRINT_FILTER_UNAVAILABLE",
-                "message": "Sprint filtering is not available",
+                "code": "PROJECT_REQUIRED",
+                "message": "Project is required with sprint=active",
             },
         )
 
@@ -101,6 +115,9 @@ def list_issues_endpoint(
         label=label,
         parent_id=parent,
         query=q.strip() if q is not None else None,
+        sprint_id=sprint_id,
+        backlog_only=backlog_only,
+        active_sprint_only=active_sprint_only,
         order=order,
         limit=limit,
         offset=offset,
@@ -142,6 +159,14 @@ def _update_issue_response(
             message="Assignee is not an active user.",
             status=status.HTTP_422_UNPROCESSABLE_CONTENT,
             details={"field": "assignee_id"},
+        ) from exc
+    except InvalidSprintAssignmentError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail={
+                "code": "INVALID_SPRINT",
+                "message": "Sprint must belong to the issue project and not be completed",
+            },
         ) from exc
     except InvalidParentIssueError as exc:
         raise HTTPException(
@@ -257,12 +282,18 @@ def delete_issue_endpoint(
     except IssueNotReporterError as exc:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail={"code": "NOT_REPORTER", "message": "Only the reporter can delete this issue"},
+            detail={
+                "code": "NOT_REPORTER",
+                "message": "Only the reporter can delete this issue",
+            },
         ) from exc
     except IssueHasSubtasksError as exc:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail={"code": "HAS_SUBTASKS", "message": "Issues with subtasks cannot be deleted"},
+            detail={
+                "code": "HAS_SUBTASKS",
+                "message": "Issues with subtasks cannot be deleted",
+            },
         ) from exc
 
     return Response(status_code=status.HTTP_204_NO_CONTENT)
@@ -321,6 +352,15 @@ def create_issue_endpoint(
             message="Assignee is not an active user.",
             status=status.HTTP_422_UNPROCESSABLE_CONTENT,
             details={"field": "assignee_id"},
+        ) from exc
+
+    except InvalidSprintAssignmentError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail={
+                "code": "INVALID_SPRINT",
+                "message": "Sprint must belong to the issue project and not be completed",
+            },
         ) from exc
 
     except AuthServiceUnavailableError as exc:
