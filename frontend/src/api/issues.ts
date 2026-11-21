@@ -63,6 +63,7 @@ export interface IssueFilters {
   priority?: (keyof typeof issuePriorities)[]
   type?: (keyof typeof issueTypes)[]
   q?: string
+  order?: 'rank' | '-created_at'
   limit: number
   offset: number
 }

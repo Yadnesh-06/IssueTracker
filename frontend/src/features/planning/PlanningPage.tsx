@@ -1,6 +1,7 @@
 import { Link, NavLink, useOutletContext, useSearchParams } from 'react-router-dom'
 import type { Project } from '../../api/projects'
 import { ProjectMark } from '../../components/ProjectMark'
+import { ProjectStatusBoard } from './ProjectStatusBoard'
 
 export function PlanningPage({ view }: { view: 'backlog' | 'board' }) {
   const [params] = useSearchParams()
@@ -42,15 +43,18 @@ export function PlanningPage({ view }: { view: 'backlog' | 'board' }) {
           <p>The Issue Service cannot identify issues without a sprint assignment.</p>
         </section>
       ) : (
-        <section className="work-panel work-state">
-          <h2>Sprint issues unavailable</h2>
-          <p>The Issue Service does not provide sprint assignments.</p>
-          <p id="sprint-controls-help">Sprint actions require lifecycle APIs that are currently unavailable.</p>
-          <div className="work-actions">
-            <button type="button" disabled aria-describedby="sprint-controls-help">Start Sprint</button>
-            <button type="button" disabled aria-describedby="sprint-controls-help">Complete Sprint</button>
-          </div>
-        </section>
+        <>
+          <section className="work-panel work-state">
+            <h2>Sprint issues unavailable</h2>
+            <p>The Issue Service does not provide sprint assignments.</p>
+            <p id="sprint-controls-help">Sprint actions require lifecycle APIs that are currently unavailable.</p>
+            <div className="work-actions">
+              <button type="button" disabled aria-describedby="sprint-controls-help">Start Sprint</button>
+              <button type="button" disabled aria-describedby="sprint-controls-help">Complete Sprint</button>
+            </div>
+          </section>
+          <ProjectStatusBoard key={projectId} projectId={projectId} />
+        </>
       )}
     </>
   )
