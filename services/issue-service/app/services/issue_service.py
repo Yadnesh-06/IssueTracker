@@ -67,6 +67,14 @@ class InvalidIssueUpdateError(Exception):
     pass
 
 
+class IssueNotReporterError(Exception):
+    pass
+
+
+class IssueHasSubtasksError(Exception):
+    pass
+
+
 EDITABLE_ISSUE_FIELDS = (
     "type",
     "title",
@@ -282,6 +290,7 @@ def create_issue(
         if project is None:
             raise ProjectNotFoundError()
 
+        parent_key = None
         if data.parent_id is not None:
             parent = db.get(Issue, data.parent_id)
 
@@ -290,6 +299,8 @@ def create_issue(
 
             if parent.parent_id is not None or data.type.value != "task":
                 raise InvalidParentIssueError()
+
+            parent_key = parent.key
 
         if data.assignee_id is not None and not validate_assignee(
             data.assignee_id,
@@ -362,13 +373,12 @@ def create_issue(
                 "issue_id": str(issue.id),
                 "project_id": str(issue.project_id),
                 "key": issue.key,
-                "number": issue.number,
                 "type": issue.type.value,
                 "title": issue.title,
-                "description": issue.description,
                 "status": issue.status.value,
                 "priority": issue.priority.value,
                 "reporter_id": str(issue.reporter_id),
+                "actor_id": str(reporter_id),
                 "assignee_id": (
                     str(issue.assignee_id)
                     if issue.assignee_id
@@ -377,23 +387,7 @@ def create_issue(
                 "parent_id": (
                     str(issue.parent_id) if issue.parent_id else None
                 ),
-                "labels": issue.labels,
-                "story_points": (
-                    str(issue.story_points)
-                    if issue.story_points is not None
-                    else None
-                ),
-                "start_date": (
-                    issue.start_date.isoformat()
-                    if issue.start_date
-                    else None
-                ),
-                "due_date": (
-                    issue.due_date.isoformat()
-                    if issue.due_date
-                    else None
-                ),
-                "rank": issue.rank,
+                "parent_key": parent_key,
             },
         )
 
@@ -410,6 +404,50 @@ def create_issue(
         db.refresh(issue)
 
         return issue
+
+    except Exception:
+        db.rollback()
+        raise
+
+
+def delete_issue(
+    db: Session,
+    issue_id: UUID,
+    actor_id: UUID,
+    request_id: str | None = None,
+) -> None:
+    """Delete a reporter-owned issue and record the event atomically."""
+    try:
+        issue = get_issue_by_id(db, issue_id)
+        if issue is None:
+            raise IssueNotFoundError()
+
+        if issue.reporter_id != actor_id:
+            raise IssueNotReporterError()
+
+        if get_issue_subtasks(db, issue.id):
+            raise IssueHasSubtasksError()
+
+        event = build_event(
+            type="issue.deleted",
+            request_id=request_id,
+            payload={
+                "issue_id": str(issue.id),
+                "project_id": str(issue.project_id),
+                "key": issue.key,
+                "actor_id": str(actor_id),
+            },
+        )
+        add_outbox_event(
+            db,
+            OutboxEvent(
+                event_id=event.event_id,
+                type=event.type,
+                payload=event.model_dump(mode="json"),
+            ),
+        )
+        db.delete(issue)
+        db.commit()
 
     except Exception:
         db.rollback()
