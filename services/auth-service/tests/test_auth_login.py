@@ -207,24 +207,25 @@ def test_login_email_is_case_insensitive(client):
     assert "refresh_token" in response.cookies
 
 
-def test_login_accepts_username(client):
-    username = f"user_{uuid.uuid4().hex[:12]}"
-    password = "Password123"
-    registration = client.post(
-        "/api/auth/register",
-        json={
-            "username": username,
-            "email": f"{username}@example.com",
-            "password": password,
-        },
-    )
-    assert registration.status_code == 201
-
+def test_login_rejects_username_instead_of_email(client):
     response = client.post(
         "/api/auth/login",
-        json={"email": username.upper(), "password": password},
+        json={
+            "username": "some_user",
+            "password": "Password123",
+        },
     )
 
-    assert response.status_code == 200
-    assert response.json()["access_token"]
-    assert "refresh_token" in response.cookies
+    assert response.status_code == 422
+
+
+def test_login_rejects_username_in_email_field(client):
+    response = client.post(
+        "/api/auth/login",
+        json={
+            "email": "some_user",
+            "password": "Password123",
+        },
+    )
+
+    assert response.status_code == 422

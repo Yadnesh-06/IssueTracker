@@ -1,6 +1,6 @@
 from datetime import UTC, datetime
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.security import (
@@ -27,14 +27,8 @@ class InvalidCredentialsError(Exception):
 def login_user(db: Session, data: LoginRequest) -> TokenPair:
     """Authenticate an active user and persist their refresh session."""
 
-    identifier = data.email.strip().lower()
     user = db.scalar(
-        select(User).where(
-            or_(
-                func.lower(User.email) == identifier,
-                func.lower(User.username) == identifier,
-            )
-        )
+        select(User).where(func.lower(User.email) == str(data.email).lower())
     )
 
     if user is None:
@@ -60,12 +54,6 @@ def login_user(db: Session, data: LoginRequest) -> TokenPair:
     )
 
     try:
-        token_user_id = verify_refresh_token(refresh_token)
-        token_version = decode_refresh_token_version(refresh_token)
-
-        if token_user_id != user.id or token_version != user.token_version:
-            raise InvalidRefreshTokenError()
-
         create_refresh_session(
             db,
             user_id=user.id,
@@ -84,10 +72,7 @@ def login_user(db: Session, data: LoginRequest) -> TokenPair:
     )
 
 
-def refresh_users_session(
-    db: Session,
-    refresh_token: str,
-) -> TokenPair:
+def refresh_users_session(db: Session, refresh_token: str) -> TokenPair:
     """Atomically rotate a single-use, versioned refresh token."""
 
     user_id = verify_refresh_token(refresh_token)
