@@ -27,6 +27,16 @@ def db_session():
         connection.close()
 
 
+@pytest.fixture(autouse=True)
+def mock_registration_ses_verification(monkeypatch):
+    """Prevent automated registrations from contacting Amazon SES."""
+
+    monkeypatch.setattr(
+        "app.api.auth.request_email_verification",
+        lambda email: "PENDING",
+    )
+
+
 @pytest.fixture
 def client(db_session):
     def override_get_db():

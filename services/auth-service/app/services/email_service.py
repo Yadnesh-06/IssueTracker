@@ -1,9 +1,9 @@
-"""Amazon SES email delivery service."""
+"""Amazon SES SMTP email delivery service."""
 
 import logging
-
-import boto3
-from botocore.exceptions import BotoCoreError, ClientError
+import smtplib
+import ssl
+from email.message import EmailMessage
 
 from app.core.config import get_settings
 
@@ -14,54 +14,86 @@ class EmailDeliveryError(Exception):
     """Raised when an email cannot be delivered."""
 
 
-def send_password_reset_email(
-    recipient: str,
-    reset_url: str,
-) -> None:
-    """Send a password reset email using Amazon SES."""
+def send_password_reset_email(recipient: str, reset_url: str) -> None:
+    """Send a password reset email using Amazon SES SMTP."""
 
     settings = get_settings()
 
+    if not all(
+        (
+            settings.SMTP_HOST,
+            settings.SMTP_USERNAME,
+            settings.SMTP_PASSWORD,
+            settings.SMTP_FROM_EMAIL,
+        )
+    ):
+        raise EmailDeliveryError("SMTP configuration is incomplete.")
+
+    message = EmailMessage()
+    message["Subject"] = "Reset your IssueTracker password"
+    message["From"] = settings.SMTP_FROM_EMAIL
+    message["To"] = recipient
+
+    message.set_content(
+        "Hello,\n\n"
+        "We received a request to reset your IssueTracker password.\n\n"
+        "Use the link below to choose a new password:\n\n"
+        f"{reset_url}\n\n"
+        "This link expires in "
+        f"{settings.PASSWORD_RESET_TOKEN_EXPIRE_MINUTES} "
+        "minutes.\n\n"
+        "If you did not request a password reset, "
+        "you can ignore this email.\n\n"
+        "Regards,\n"
+        "IssueTracker Team"
+    )
+
+    tls_context = ssl.create_default_context()
+    accepted = False
+
     try:
-        ses_client = boto3.client(
-            "sesv2",
-            region_name=settings.SES_REGION,
+        if settings.SMTP_USE_STARTTLS:
+            connection = smtplib.SMTP(
+                host=settings.SMTP_HOST,
+                port=settings.SMTP_PORT,
+                timeout=settings.SMTP_TIMEOUT_SECONDS,
+            )
+        else:
+            connection = smtplib.SMTP_SSL(
+                host=settings.SMTP_HOST,
+                port=settings.SMTP_PORT,
+                timeout=settings.SMTP_TIMEOUT_SECONDS,
+                context=tls_context,
+            )
+
+        with connection as smtp:
+            if settings.SMTP_USE_STARTTLS:
+                smtp.ehlo()
+                smtp.starttls(context=tls_context)
+                smtp.ehlo()
+
+            smtp.login(
+                settings.SMTP_USERNAME,
+                settings.SMTP_PASSWORD,
+            )
+
+            refused = smtp.send_message(message)
+
+            if refused:
+                raise EmailDeliveryError("The SMTP recipient was rejected.")
+
+            accepted = True
+
+    except (smtplib.SMTPException, OSError, ValueError) as exc:
+        if accepted:
+            logger.warning(
+                "SMTP connection closed unsuccessfully after email acceptance"
+            )
+            return
+
+        logger.warning(
+            "Password reset SMTP delivery failed: %s",
+            type(exc).__name__,
         )
 
-        ses_client.send_email(
-            FromEmailAddress=settings.SMTP_FROM_EMAIL,
-            Destination={
-                "ToAddresses": [recipient],
-            },
-            Content={
-                "Simple": {
-                    "Subject": {
-                        "Data": "Reset your IssueTracker password",
-                        "Charset": "UTF-8",
-                    },
-                    "Body": {
-                        "Text": {
-                            "Data": (
-                                f"Hello,\n\n"
-                                "We received a request to reset your "
-                                "IssueTracker password.\n\n"
-                                "Use the link below to choose a new password:\n\n"
-                                f"{reset_url}\n\n"
-                                "This link expires in "
-                                f"{settings.PASSWORD_RESET_TOKEN_EXPIRE_MINUTES} "
-                                "minutes.\n\n"
-                                "If you did not request a password reset, "
-                                "you can ignore this email.\n\n"
-                                "Regards,\n"
-                                "IssueTracker Team"
-                            ),
-                            "Charset": "UTF-8",
-                        },
-                    },
-                },
-            },
-        )
-
-    except (ClientError, BotoCoreError, ValueError) as exc:
-        logger.exception("Amazon SES password reset email delivery failed")
         raise EmailDeliveryError("Unable to deliver the password reset email.") from exc
