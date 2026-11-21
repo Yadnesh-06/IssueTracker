@@ -1,5 +1,4 @@
 import logging
-from datetime import UTC, datetime
 from typing import Annotated
 
 from common.auth import CurrentUser, get_current_user
@@ -46,7 +45,6 @@ from app.services.user_service import (
 
 logger = logging.getLogger(__name__)
 
-
 router = APIRouter(prefix="/api/auth", tags=["Authentication"])
 
 
@@ -82,42 +80,11 @@ def clear_refresh_cookie(response: Response) -> None:
     status_code=status.HTTP_201_CREATED,
 )
 def register(
-    data: UserRegisterRequest, db: Annotated[Session, Depends(get_db)]
+    data: UserRegisterRequest,
+    db: Annotated[Session, Depends(get_db)],
 ) -> UserResponse:
     try:
         user = register_user(db, data)
-
-        # Request SES verification only after the user transaction commits.
-        try:
-            verification_status = request_email_verification(user.email)
-
-            user.email_verification_requested_at = datetime.now(UTC)
-
-            if verification_status == "SUCCESS":
-                user.email_verified = True
-
-            db.commit()
-            db.refresh(user)
-
-            logger.info(
-                "SES email verification requested for newly registered user %s",
-                user.id,
-            )
-
-        except EmailVerificationError:
-            logger.exception(
-                "Could not request SES verification for user %s",
-                user.id,
-            )
-
-        except Exception:
-            db.rollback()
-            logger.exception(
-                "Could not save SES verification state for user %s",
-                user.id,
-            )
-
-        return UserResponse.model_validate(user)
 
     except UserAlreadyExistsError as exc:
         raise HTTPException(
@@ -127,6 +94,19 @@ def register(
                 "message": exc.message,
             },
         ) from exc
+
+    user_response = UserResponse.model_validate(user)
+
+    # SES recipient verification is a sandbox email-delivery
+    # requirement, not an application authentication requirement.
+    if user.email:
+        try:
+            request_email_verification(user.email)
+
+        except EmailVerificationError:
+            logger.warning("Could not initiate SES recipient verification")
+
+    return user_response
 
 
 @router.get(
@@ -138,13 +118,17 @@ def sync_email_verification_status(
     current_user: Annotated[CurrentUser, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ) -> EmailVerificationStatusResponse:
-    """Synchronize the authenticated user's email status with Amazon SES."""
+    """Retrieve the authenticated user's SES recipient status."""
+
     user = db.get(User, current_user.id)
 
     if user is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail={"code": "USER_NOT_FOUND", "message": "User not found"},
+            detail={
+                "code": "USER_NOT_FOUND",
+                "message": "User not found",
+            },
         )
 
     if not user.email:
@@ -158,10 +142,13 @@ def sync_email_verification_status(
 
     try:
         verification_status = fetch_email_verification_status(user.email)
+
     except EmailVerificationError as exc:
-        logger.exception(
-            "Could not retrieve SES verification status for user %s", user.id
+        logger.warning(
+            "Could not retrieve SES verification status for user %s",
+            user.id,
         )
+
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail={
@@ -170,29 +157,21 @@ def sync_email_verification_status(
             },
         ) from exc
 
-    if verification_status == "SUCCESS" and not user.email_verified:
-        user.email_verified = True
-        try:
-            db.commit()
-            db.refresh(user)
-        except Exception:
-            db.rollback()
-            logger.exception(
-                "Could not persist email verification for user %s", user.id
-            )
-            raise
-
     return EmailVerificationStatusResponse(
-        email_verified=user.email_verified,
+        email_verified=verification_status == "SUCCESS",
         verification_status=verification_status,
     )
 
 
 @router.post(
-    "/login", response_model=AccessTokenResponse, status_code=status.HTTP_200_OK
+    "/login",
+    response_model=AccessTokenResponse,
+    status_code=status.HTTP_200_OK,
 )
 def login(
-    data: LoginRequest, response: Response, db: Annotated[Session, Depends(get_db)]
+    data: LoginRequest,
+    response: Response,
+    db: Annotated[Session, Depends(get_db)],
 ) -> AccessTokenResponse:
     try:
         tokens = login_user(db, data)
@@ -215,7 +194,9 @@ def login(
 
 
 @router.post(
-    "/refresh", response_model=AccessTokenResponse, status_code=status.HTTP_200_OK
+    "/refresh",
+    response_model=AccessTokenResponse,
+    status_code=status.HTTP_200_OK,
 )
 def refresh(
     response: Response,
@@ -254,6 +235,7 @@ def refresh(
         clear_refresh_cookie(error_response)
 
         return error_response
+
     except UserNotActiveError as exc:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -295,8 +277,8 @@ def forgot_password(
 
     return MessageResponse(
         message=(
-            "If an account exists for that email address, "
-            "a password reset link will be sent."
+            "If an eligible account exists for that email address, "
+            "password reset instructions will be sent."
         )
     )
 
@@ -312,6 +294,7 @@ def reset_password_endpoint(
 ) -> MessageResponse:
     try:
         reset_password(db, data)
+
     except InvalidPasswordResetTokenError as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,

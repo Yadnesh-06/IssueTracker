@@ -2,7 +2,7 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
 
 class LoginRequest(BaseModel):
-    email: str = Field(min_length=1, description="Registered email address or username")
+    email: EmailStr
     password: str
 
 

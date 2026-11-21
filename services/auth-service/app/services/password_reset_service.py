@@ -5,11 +5,14 @@ from datetime import UTC, datetime, timedelta
 from urllib.parse import urlencode
 
 from sqlalchemy import func, select, update
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.security import hash_password
+from app.database import SessionLocal
 from app.models.password_reset import PasswordResetToken
+from app.models.refresh_session import RefreshSession
 from app.models.user import User, UserStatus
 from app.schemas.auth_schema import (
     ForgotPasswordRequest,
@@ -17,7 +20,12 @@ from app.schemas.auth_schema import (
 )
 from app.services.email_service import (
     EmailDeliveryError,
+    EmailDeliveryUncertainError,
     send_password_reset_email,
+)
+from app.services.email_verification_service import (
+    EmailVerificationError,
+    is_email_verified,
 )
 
 logger = logging.getLogger(__name__)
@@ -35,82 +43,172 @@ def request_password_reset(
     db: Session,
     data: ForgotPasswordRequest,
 ) -> None:
-    """Issue a reset token and send an email without revealing account existence."""
+    """Issue a reset token without revealing account existence."""
 
     settings = get_settings()
     normalized_email = str(data.email).lower()
 
-    user = db.scalar(
-        select(User).where(
-            func.lower(User.email) == normalized_email,
-            User.status == UserStatus.ACTIVE,
-        )
-    )
-
-    # Unknown, disabled, and deleted accounts receive the same API response.
-    if user is None:
-        return
-
-    now = datetime.now(UTC)
-
-    # Invalidate previously issued, unused tokens for this user.
-    db.execute(
-        update(PasswordResetToken)
-        .where(
-            PasswordResetToken.user_id == user.id,
-            PasswordResetToken.used_at.is_(None),
-        )
-        .values(used_at=now)
-    )
-
-    raw_token = secrets.token_urlsafe(32)
-    token_hash = _hash_reset_token(raw_token)
-
-    reset_token = PasswordResetToken(
-        user_id=user.id,
-        token_hash=token_hash,
-        expires_at=now
-        + timedelta(minutes=settings.PASSWORD_RESET_TOKEN_EXPIRE_MINUTES),
-    )
-
     try:
-        db.add(reset_token)
-        db.flush()
+        user = db.scalar(
+            select(User).where(
+                func.lower(User.email) == normalized_email,
+                User.status == UserStatus.ACTIVE,
+            )
+        )
+
+        # Unknown, disabled and deleted accounts receive
+        # the same generic API response.
+        if user is None:
+            return
+
+        user_id = user.id
+        recipient = user.email
+
+        # End the read transaction before making an external call.
+        db.rollback()
+
+        if not is_email_verified(recipient):
+            return
+
+        # Serialize token issuance with password-reset operations.
+        user = db.scalar(
+            select(User)
+            .where(
+                User.id == user_id,
+                User.status == UserStatus.ACTIVE,
+                User.email == recipient,
+            )
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+
+        if user is None:
+            db.rollback()
+            return
+
+        now = datetime.now(UTC)
+        raw_token = secrets.token_urlsafe(32)
+        token_hash = _hash_reset_token(raw_token)
+
+        reset_token = PasswordResetToken(
+            user_id=user.id,
+            token_hash=token_hash,
+            expires_at=now
+            + timedelta(minutes=settings.PASSWORD_RESET_TOKEN_EXPIRE_MINUTES),
+        )
 
         separator = "&" if "?" in settings.PASSWORD_RESET_URL else "?"
+
         reset_url = (
             f"{settings.PASSWORD_RESET_URL}{separator}{urlencode({'token': raw_token})}"
         )
 
-        send_password_reset_email(user.email, reset_url)
+        db.add(reset_token)
 
+        # Persist the token before sending its email.
         db.commit()
 
+    except EmailVerificationError:
+        db.rollback()
+
+        logger.warning("Could not check SES recipient verification status")
+        return
+
+    except SQLAlchemyError:
+        db.rollback()
+
+        logger.error("Could not persist password reset token")
+        return
+
+    try:
+        send_password_reset_email(
+            recipient,
+            reset_url,
+        )
+
+    except EmailDeliveryUncertainError:
+        # SES may already have accepted the message.
+        # Preserve the token until its normal expiration.
+        logger.warning("Password reset email delivery uncertain; reset token retained")
+        return
+
     except EmailDeliveryError:
-        db.rollback()
+        # A confirmed delivery failure should invalidate
+        # only the newly issued reset token.
+        try:
+            db.execute(
+                update(PasswordResetToken)
+                .where(
+                    PasswordResetToken.token_hash == token_hash,
+                    PasswordResetToken.used_at.is_(None),
+                )
+                .values(used_at=datetime.now(UTC))
+            )
 
-        # Do not expose account existence or email delivery details to callers.
-        logger.exception("Password reset email delivery failed")
-    except Exception:
-        db.rollback()
-        raise
+            db.commit()
+
+        except SQLAlchemyError:
+            db.rollback()
+
+            logger.error("Could not invalidate reset token after SMTP failure")
+
+        logger.warning("Password reset email delivery unsuccessful")
 
 
-def reset_password(
-    db: Session,
-    data: ResetPasswordRequest,
+def process_password_reset_request(
+    data: ForgotPasswordRequest,
 ) -> None:
-    """Atomically consume a reset token and update the user's password."""
+    """Process a recovery request with an independent database session."""
 
-    now = datetime.now(UTC)
+    try:
+        with SessionLocal() as db:
+            request_password_reset(db, data)
+
+    except (
+        SQLAlchemyError,
+        EmailVerificationError,
+        EmailDeliveryError,
+        EmailDeliveryUncertainError,
+    ) as exc:
+        logger.error(
+            "Background password reset processing failed: %s",
+            type(exc).__name__,
+        )
+
+
+def reset_password(db: Session, data: ResetPasswordRequest) -> None:
+    """Atomically consume a reset token and update the password."""
+
     token_hash = _hash_reset_token(data.token)
 
     try:
-        # Only one concurrent request can successfully consume this token.
+        user_id = db.scalar(
+            select(PasswordResetToken.user_id).where(
+                PasswordResetToken.token_hash == token_hash,
+            )
+        )
+
+        if user_id is None:
+            raise InvalidPasswordResetTokenError()
+
+        # Serialize password resets and token issuance for this user.
+        user = db.scalar(
+            select(User)
+            .where(User.id == user_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+
+        if user is None or user.status != UserStatus.ACTIVE:
+            raise InvalidPasswordResetTokenError()
+
+        now = datetime.now(UTC)
+
         result = db.execute(
             update(PasswordResetToken)
             .where(
                 PasswordResetToken.token_hash == token_hash,
+                PasswordResetToken.user_id == user.id,
                 PasswordResetToken.used_at.is_(None),
                 PasswordResetToken.expires_at > now,
             )
@@ -118,20 +216,27 @@ def reset_password(
             .returning(PasswordResetToken.user_id)
         )
 
-        user_id = result.scalar_one_or_none()
-
-        if user_id is None:
+        if result.scalar_one_or_none() is None:
             raise InvalidPasswordResetTokenError()
 
-        user = db.scalar(select(User).where(User.id == user_id).with_for_update())
-
-        if user is None or user.status != UserStatus.ACTIVE:
-            raise InvalidPasswordResetTokenError()
-
+        # Reuse the existing Argon2 password hashing implementation.
         user.password_hash = hash_password(data.new_password)
+
+        # Invalidate refresh tokens issued before this reset.
         user.token_version += 1
 
-        # Invalidate any other outstanding reset tokens for this user.
+        # Revoke all outstanding refresh sessions.
+        db.execute(
+            update(RefreshSession)
+            .where(
+                RefreshSession.user_id == user.id,
+                RefreshSession.revoked_at.is_(None),
+                RefreshSession.used_at.is_(None),
+            )
+            .values(revoked_at=now)
+        )
+
+        # Invalidate every other outstanding reset token.
         db.execute(
             update(PasswordResetToken)
             .where(
