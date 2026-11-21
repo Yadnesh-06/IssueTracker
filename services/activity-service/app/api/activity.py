@@ -1,12 +1,12 @@
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
+from common.auth import CurrentUser, get_current_user
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
 
 from app.core.database import SessionLocal
-from common.auth import CurrentUser, get_current_user
-
 from app.schemas import ActivityResponse, CommentCreate, CommentResponse
+from app.services.activity_query_service import get_activity
 from app.services.comment_service import (
     create_comment,
     publish_comment_added_best_effort,
@@ -16,7 +16,6 @@ from app.services.issue_client import (
     IssueServiceUnavailableError,
     validate_issue,
 )
-from app.services.activity_query_service import get_activity
 
 router = APIRouter(tags=["Activity"])
 
@@ -83,8 +82,8 @@ def get_issue_activity(
 def add_issue_comment(
     issue_id: UUID,
     payload: CommentCreate,
-    current_user: CurrentUser = Depends(get_current_user),
-    authorization: str = Header(),
+    current_user: Annotated[CurrentUser, Depends(get_current_user)],
+    authorization: Annotated[str, Header()],
 ):
     if SessionLocal is None:
         raise HTTPException(

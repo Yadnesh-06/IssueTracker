@@ -1,6 +1,7 @@
-import httpx
 import os
 from uuid import UUID
+
+import httpx
 
 
 class IssueNotFoundError(Exception):

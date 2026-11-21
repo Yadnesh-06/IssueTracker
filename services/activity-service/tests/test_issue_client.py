@@ -3,13 +3,11 @@ from uuid import UUID
 
 import httpx
 import pytest
-
 from app.services.issue_client import (
     IssueNotFoundError,
     IssueServiceUnavailableError,
     validate_issue,
 )
-
 
 ISSUE_ID = UUID("12345678-1234-5678-1234-567812345678")
 ISSUE_URL = "http://issue-service:8000"
