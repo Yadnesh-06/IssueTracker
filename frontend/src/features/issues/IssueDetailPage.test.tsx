@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { getIssue, getProjectIssues, updateIssue } from '../../api/issues'
 import type { IssueDetail } from '../../api/issues'
@@ -72,6 +72,8 @@ function renderIssueDetails() {
 }
 
 describe('IssueDetailPage advanced fields', () => {
+  afterEach(() => cleanup())
+
   beforeEach(() => {
     vi.clearAllMocks()
     vi.mocked(getIssue).mockResolvedValue(issue)
@@ -92,5 +94,51 @@ describe('IssueDetailPage advanced fields', () => {
         story_points: 0,
       }))
     })
+  })
+
+  it('allows equal start and due dates, including leap day', async () => {
+    renderIssueDetails()
+
+    fireEvent.change(await screen.findByLabelText('Start date'), { target: { value: '2024-02-29' } })
+    fireEvent.change(screen.getByLabelText('Due date'), { target: { value: '2024-02-29' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+
+    await waitFor(() => {
+      expect(updateIssue).toHaveBeenCalledWith('issue-1', expect.objectContaining({
+        start_date: '2024-02-29',
+        due_date: '2024-02-29',
+      }))
+    })
+  })
+
+  it('clears one date while preserving the other', async () => {
+    vi.mocked(getIssue).mockResolvedValue({
+      ...issue,
+      start_date: '2026-03-01',
+      due_date: '2026-03-14',
+    })
+    renderIssueDetails()
+
+    fireEvent.change(await screen.findByLabelText('Start date'), { target: { value: '' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+
+    await waitFor(() => {
+      expect(updateIssue).toHaveBeenCalledWith('issue-1', expect.objectContaining({
+        start_date: null,
+        due_date: '2026-03-14',
+      }))
+    })
+  })
+
+  it('rejects a start date after the due date before calling the API', async () => {
+    renderIssueDetails()
+
+    const startDate = await screen.findByLabelText('Start date')
+    fireEvent.change(startDate, { target: { value: '2026-03-15' } })
+    fireEvent.change(screen.getByLabelText('Due date'), { target: { value: '2026-03-14' } })
+    fireEvent.submit(startDate.closest('form')!)
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Start date cannot be after due date.')
+    expect(updateIssue).not.toHaveBeenCalled()
   })
 })

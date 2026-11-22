@@ -33,8 +33,8 @@ function historyText(entry: ActivityEntry): string {
   if (type === 'sprint_changed') return 'changed the sprint'
   if (type === 'labels_changed') return 'changed the labels'
   if (type === 'story_points_changed') return `changed story points from ${displayValue(data.from)} to ${displayValue(data.to)}`
-  if (type === 'due_date_changed') return 'changed the due date'
-  if (type === 'start_date_changed') return 'changed the start date'
+  if (type === 'due_date_changed') return `changed the due date from ${displayValue(data.from)} to ${displayValue(data.to)}`
+  if (type === 'start_date_changed') return `changed the start date from ${displayValue(data.from)} to ${displayValue(data.to)}`
   if (type === 'link_added') return `linked ${displayValue(data.keys)}`
   if (type === 'link_removed') return `removed link to ${displayValue(data.keys)}`
   if (type === 'field_changed') return `updated ${displayValue(data.field)}`

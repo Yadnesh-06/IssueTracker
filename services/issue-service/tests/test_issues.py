@@ -1,4 +1,4 @@
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -641,6 +641,68 @@ def test_patch_issue_accepts_zero_story_points(stateless_client):
     assert update_mock.call_args.kwargs["data"].story_points == Decimal(0)
 
 
+def test_patch_issue_accepts_iso_issue_dates(stateless_client):
+    user = authenticate_client(stateless_client)
+    issue = make_issue(user.id)
+    issue.start_date = date(2026, 3, 1)
+    issue.due_date = date(2026, 3, 14)
+
+    with (
+        patch("app.api.issues.update_issue", return_value=issue) as update_mock,
+        patch("app.api.issues.get_issue_details", return_value=issue),
+    ):
+        response = stateless_client.patch(
+            f"/api/issues/{issue.id}",
+            headers=auth_headers(),
+            json={"start_date": "2026-03-01", "due_date": "2026-03-14"},
+        )
+
+    assert response.status_code == 200
+    assert response.json()["start_date"] == "2026-03-01"
+    assert response.json()["due_date"] == "2026-03-14"
+    assert update_mock.call_args.kwargs["data"].start_date == date(2026, 3, 1)
+    assert update_mock.call_args.kwargs["data"].due_date == date(2026, 3, 14)
+
+
+@pytest.mark.parametrize("invalid_date", ["March 14, 2026", "2026-02-30", "2026-13-01"])
+def test_patch_issue_rejects_malformed_iso_date(stateless_client, invalid_date):
+    authenticate_client(stateless_client)
+
+    with patch("app.api.issues.update_issue") as update_mock:
+        response = stateless_client.patch(
+            f"/api/issues/{uuid4()}",
+            headers=auth_headers(),
+            json={"due_date": invalid_date},
+        )
+
+    assert response.status_code == 422
+    assert response.json()["code"] == "VALIDATION_ERROR"
+    update_mock.assert_not_called()
+
+
+def test_patch_issue_can_clear_one_date_and_preserve_the_other(stateless_client):
+    user = authenticate_client(stateless_client)
+    issue = make_issue(user.id)
+    issue.start_date = None
+    issue.due_date = date(2026, 3, 14)
+
+    with (
+        patch("app.api.issues.update_issue", return_value=issue) as update_mock,
+        patch("app.api.issues.get_issue_details", return_value=issue),
+    ):
+        response = stateless_client.patch(
+            f"/api/issues/{issue.id}",
+            headers=auth_headers(),
+            json={"start_date": None, "due_date": "2026-03-14"},
+        )
+
+    assert response.status_code == 200
+    assert response.json()["start_date"] is None
+    assert response.json()["due_date"] == "2026-03-14"
+    assert update_mock.call_args.kwargs["data"].start_date is None
+    assert update_mock.call_args.kwargs["data"].due_date == date(2026, 3, 14)
+
+
 @pytest.mark.parametrize("story_points", [-0.1, -1])
 def test_patch_issue_rejects_negative_story_points(stateless_client, story_points):
     authenticate_client(stateless_client)
@@ -849,3 +911,48 @@ def test_create_issue_rejects_negative_story_points(stateless_client):
 
     assert response.status_code == 422
     assert response.json()["code"] == "VALIDATION_ERROR"
+
+
+def test_create_issue_rejects_start_date_after_due_date(stateless_client):
+    authenticate_client(stateless_client)
+
+    response = stateless_client.post(
+        "/api/issues",
+        headers=auth_headers(),
+        json={
+            "project_id": str(uuid4()),
+            "type": "task",
+            "title": "Invalid date range",
+            "start_date": "2026-03-15",
+            "due_date": "2026-03-14",
+        },
+    )
+
+    assert response.status_code == 422
+    assert response.json()["code"] == "VALIDATION_ERROR"
+
+
+def test_create_issue_allows_equal_leap_day_dates(stateless_client):
+    user = authenticate_client(stateless_client)
+    issue = make_issue(user.id)
+    issue.start_date = date(2024, 2, 29)
+    issue.due_date = date(2024, 2, 29)
+
+    with patch("app.api.issues.create_issue", return_value=issue) as create_mock:
+        response = stateless_client.post(
+            "/api/issues",
+            headers=auth_headers(),
+            json={
+                "project_id": str(issue.project_id),
+                "type": "task",
+                "title": "Leap day work",
+                "start_date": "2024-02-29",
+                "due_date": "2024-02-29",
+            },
+        )
+
+    assert response.status_code == 201
+    assert response.json()["start_date"] == "2024-02-29"
+    assert response.json()["due_date"] == "2024-02-29"
+    assert create_mock.call_args.kwargs["data"].start_date == date(2024, 2, 29)
+    assert create_mock.call_args.kwargs["data"].due_date == date(2024, 2, 29)

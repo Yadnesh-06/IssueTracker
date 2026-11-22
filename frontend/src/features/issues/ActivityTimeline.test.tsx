@@ -86,6 +86,20 @@ describe('ActivityTimeline', () => {
     expect(screen.getAllByRole('button', { name: 'Delete' })).toHaveLength(1)
   })
 
+  it('shows previous and new values for issue date changes', async () => {
+    vi.mocked(getIssueActivity).mockResolvedValueOnce({
+      items: [{
+        ...historyEntry,
+        type: 'start_date_changed',
+        data: { from: null, to: '2026-03-01' },
+      }],
+      next_cursor: null,
+    })
+    renderTimeline()
+
+    expect(await screen.findByText('changed the start date from None to 2026-03-01')).toBeInTheDocument()
+  })
+
   it('creates and edits comments', async () => {
     renderTimeline()
     const textarea = await screen.findByLabelText('Add a comment')

@@ -197,6 +197,21 @@ def test_labels_change_mapping():
     )
 
 
+def test_issue_date_change_mapping():
+    assert _map_change("start_date", None, "2026-03-01") == (
+        "start_date_changed",
+        {"from": None, "to": "2026-03-01"},
+    )
+    assert _map_change("due_date", "2026-03-01", "2026-03-14") == (
+        "due_date_changed",
+        {"from": "2026-03-01", "to": "2026-03-14"},
+    )
+    assert _map_change("due_date", "2026-03-14", None) == (
+        "due_date_changed",
+        {"from": "2026-03-14", "to": None},
+    )
+
+
 def test_unknown_field_is_ignored():
     assert _map_change("unknown_field", "old", "new") is None
 

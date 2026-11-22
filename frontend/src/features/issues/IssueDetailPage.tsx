@@ -17,6 +17,7 @@ import { useAssigneeNames } from '../projects/useAssigneeNames'
 import { ProjectWorkspace } from '../projects/ProjectWorkspace'
 import { ActivityTimeline } from './ActivityTimeline'
 import { useProject } from '../projects/useProject'
+import { refreshIssueActivityAfterIssueUpdate } from './activityRefresh'
 
 export function IssueDetailPage() {
   const { projectId, issueId } = useParams()
@@ -129,7 +130,10 @@ export function IssueDetailPage() {
         labels: normalizedLabels,
       })
     },
-    onSuccess: refreshIssue,
+    onSuccess: async () => {
+      if (issueId) refreshIssueActivityAfterIssueUpdate(queryClient, issueId)
+      await refreshIssue()
+    },
     onError: (err: Error) => setError(err.message),
   })
 
