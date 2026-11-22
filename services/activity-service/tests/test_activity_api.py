@@ -86,10 +86,13 @@ def test_create_comment_uses_signed_in_user(client, timeline_entry, monkeypatch)
     mock_session(monkeypatch)
     create = MagicMock(return_value=timeline_entry)
     monkeypatch.setattr(activity_api, "create_comment", create)
+    monkeypatch.setattr(activity_api, "validate_issue", MagicMock())
+    monkeypatch.setattr(activity_api, "publish_comment_added_best_effort", MagicMock())
 
     response = client.post(
         f"/api/issues/{ISSUE_ID}/comments",
         json={"body": "**Hello**"},
+        headers={"Authorization": "Bearer test-token"},
     )
 
     assert response.status_code == 201
@@ -107,8 +110,19 @@ def test_create_comment_rejects_empty_body(client, body):
     response = client.post(
         f"/api/issues/{ISSUE_ID}/comments",
         json={"body": body},
+        headers={"Authorization": "Bearer test-token"},
     )
     assert response.status_code == 422
+
+
+@pytest.mark.parametrize("method", ["PATCH", "DELETE"])
+def test_comment_mutation_requires_signed_in_user(method):
+    response = TestClient(app).request(
+        method,
+        f"/api/comments/{ENTRY_ID}",
+        json={"body": "changed"} if method == "PATCH" else None,
+    )
+    assert response.status_code == 401
 
 
 def test_edit_comment_rejects_non_owner(client, monkeypatch):
