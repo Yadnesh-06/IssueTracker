@@ -14,6 +14,7 @@ import {
 import { getUsersByIds, type UserSummary } from '../../api/users'
 import { useAuth } from '../../auth/useAuth'
 import { useUsers } from '../../hooks/useUsers'
+import { issueActivityQueryKey, issueActivitySyncKey } from './activityRefresh'
 import { MarkdownContent } from './MarkdownContent'
 
 function displayValue(value: unknown): string {
@@ -87,7 +88,7 @@ export function ActivityTimeline({ issueId }: { issueId: string }) {
   const queryClient = useQueryClient()
   const { user } = useAuth()
   const [filter, setFilter] = useState<ActivityFilter>('all')
-  const queryKey = ['issueActivity', issueId, filter]
+  const queryKey = [...issueActivityQueryKey(issueId), filter]
   const activityQuery = useInfiniteQuery({
     queryKey,
     queryFn: ({ pageParam }) => filter === 'all'
@@ -95,6 +96,12 @@ export function ActivityTimeline({ issueId }: { issueId: string }) {
       : getIssueActivity(issueId, pageParam, filter),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (page) => page.next_cursor ?? undefined,
+  })
+  const syncState = useQuery({
+    queryKey: issueActivitySyncKey(issueId),
+    queryFn: async () => false,
+    initialData: false,
+    enabled: false,
   })
   const participantsQuery = useQuery({
     queryKey: ['issueParticipants', issueId],
@@ -115,7 +122,10 @@ export function ActivityTimeline({ issueId }: { issueId: string }) {
   })
   const commentInput = useRef<HTMLTextAreaElement>(null)
   const mentionQuery = useUsers(mentionSearch?.query ?? '')
-  const refreshActivity = () => queryClient.invalidateQueries({ queryKey: ['issueActivity', issueId] })
+  const refreshActivity = () => queryClient.invalidateQueries({
+    queryKey: issueActivityQueryKey(issueId),
+    refetchType: 'all',
+  })
   const createMutation = useMutation({
     mutationFn: (comment: string) => createIssueComment(issueId, comment),
     onSuccess: async () => {
@@ -229,6 +239,11 @@ export function ActivityTimeline({ issueId }: { issueId: string }) {
         <button type="button" role="tab" aria-selected={filter === 'all'} onClick={() => setFilter('all')}>All activity</button>
         <button type="button" role="tab" aria-selected={filter === 'worklog'} onClick={() => setFilter('worklog')}>Worklogs</button>
       </div>
+      {syncState.data && (
+        <p className="activity-sync-message" role="status">
+          Recent issue changes are syncing to the activity timeline…
+        </p>
+      )}
 
       <form className="timeline-comment-form" onSubmit={submitComment}>
         <label htmlFor="timeline-comment-body">{editingComment ? 'Edit comment' : 'Add a comment'}</label>

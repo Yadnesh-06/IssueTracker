@@ -7,6 +7,7 @@ import {
   type IssueStatus,
   type RankNeighbors,
 } from '../../api/issues'
+import { refreshIssueActivityAfterIssueUpdate } from '../issues/activityRefresh'
 
 interface BoardMoveRequest extends RankNeighbors {
   issue: IssueListItem
@@ -22,6 +23,7 @@ export function useBoardMove(projectId: string | undefined) {
       const statusChanged = status !== issue.status
       if (statusChanged) {
         await updateIssueStatus(issue.id, status)
+        refreshIssueActivityAfterIssueUpdate(queryClient, issue.id)
       }
 
       try {
@@ -31,6 +33,7 @@ export function useBoardMove(projectId: string | undefined) {
         if (statusChanged) {
           try {
             await updateIssueStatus(issue.id, issue.status)
+            refreshIssueActivityAfterIssueUpdate(queryClient, issue.id)
           } catch {
             throw new Error(
               'Rank update failed and the status rollback request also failed.',
