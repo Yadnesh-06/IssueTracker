@@ -1,10 +1,8 @@
 from unittest.mock import MagicMock
 from uuid import uuid4
 
-from app.services.timeline_service import process_issue_event
+from app.services.timeline_service import _map_change, process_issue_event
 from sqlalchemy.dialects import postgresql
-
-from app.services.timeline_service import _map_change
 
 
 def make_payload(**overrides):
