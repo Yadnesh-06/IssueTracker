@@ -5,7 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { createIssue, createIssueLink, deleteIssue, deleteIssueLink, getIssue, getProjectIssues, listIssues, updateIssue } from '../../api/issues'
 import { ApiError } from '../../api/ApiError'
+import { getIssueWatchers, getNotifications, getUnreadCount, unwatchIssue, watchIssue } from '../../api/notifications'
 import { AuthContext, type AuthContextValue } from '../../auth/authContextValue'
+import { NotificationBell } from '../../components/NotificationBell'
 import { issueFixture } from './issueFixture'
 import type { IssueDetail } from '../../api/issues'
 import { IssueDetailPage } from './IssueDetailPage'
@@ -23,6 +25,14 @@ vi.mock('../../api/issues', async (importOriginal) => ({
   updateIssue: vi.fn(),
 }))
 vi.mock('../../hooks/useUsers', () => ({ useUsers: () => ({ data: [] }) }))
+vi.mock('../../api/notifications', () => ({
+  getIssueWatchers: vi.fn(),
+  getNotifications: vi.fn(),
+  getUnreadCount: vi.fn(),
+  markNotificationRead: vi.fn(),
+  unwatchIssue: vi.fn(),
+  watchIssue: vi.fn(),
+}))
 vi.mock('../projects/useAssigneeNames', () => ({
   useAssigneeNames: () => ({ nameOf: () => null }),
 }))
@@ -242,14 +252,119 @@ it('does not expose cached details while a fresh issue lookup is pending', async
   expect(screen.queryByText(issue.title)).toBeNull()
 })
 
-describe('issue deletion', () => {
-  const auth: AuthContextValue = {
-    user: { id: 'user-1', username: 'reporter', email: null, display_name: null, status: 'active', created_at: '' },
-    isAuthenticated: true,
-    isLoading: false,
-    login: vi.fn(),
-    logout: vi.fn(),
+const auth: AuthContextValue = {
+  user: { id: 'user-1', username: 'reporter', email: null, display_name: null, status: 'active', created_at: '' },
+  isAuthenticated: true,
+  isLoading: false,
+  login: vi.fn(),
+  logout: vi.fn(),
+}
+
+describe('issue watching', () => {
+  function renderWatching() {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={client}>
+        <AuthContext.Provider value={auth}>
+          <MemoryRouter initialEntries={[`/issues/${issue.id}`]}>
+            <NotificationBell />
+            <Routes>
+              <Route path="/issues/:issueId" element={<IssueDetailPage />} />
+            </Routes>
+          </MemoryRouter>
+        </AuthContext.Provider>
+      </QueryClientProvider>,
+    )
+    return client
   }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.mocked(getIssue).mockResolvedValue(issue)
+    vi.mocked(getProjectIssues).mockResolvedValue([])
+    vi.mocked(getUnreadCount).mockResolvedValue({ unread_count: 1 })
+    vi.mocked(getNotifications).mockResolvedValue([{
+      id: 'notification-1', recipient_id: 'user-1', type: 'comment', issue_id: issue.id, issue_key: issue.key,
+      actor_id: 'other', created_at: issue.created_at, read_at: null, data: {},
+    }])
+    vi.mocked(getIssueWatchers).mockResolvedValue({ watcher_ids: [], watching: false })
+  })
+
+  it('waits for accessible issue details and displays the subscription returned by the API', async () => {
+    let resolveIssue!: (value: IssueDetail) => void
+    vi.mocked(getIssue).mockReturnValueOnce(new Promise((resolve) => { resolveIssue = resolve }))
+    vi.mocked(getIssueWatchers).mockResolvedValue({ watcher_ids: ['user-1'], watching: true })
+    renderWatching()
+    expect(getIssueWatchers).not.toHaveBeenCalled()
+    expect(screen.queryByRole('button', { name: /watch issue/i })).toBeNull()
+    await act(async () => resolveIssue(issue))
+    expect(await screen.findByRole('button', { name: 'Unwatch issue' })).toBeInTheDocument()
+    expect(getIssueWatchers).toHaveBeenCalledWith(issue.id)
+  })
+
+  it('synchronizes Watch and Unwatch between the details header and notification bell', async () => {
+    let watching = false
+    vi.mocked(getIssueWatchers).mockImplementation(async () => ({
+      watcher_ids: watching ? ['user-1'] : [], watching,
+    }))
+    vi.mocked(watchIssue).mockImplementationOnce(async () => { watching = true })
+    vi.mocked(unwatchIssue).mockImplementationOnce(async () => { watching = false })
+    renderWatching()
+    const header = within((await screen.findByRole('heading', { name: issue.title })).closest('.work-heading') as HTMLElement)
+    fireEvent.click(screen.getByRole('button', { name: 'Notifications' }))
+    const notification = within(await screen.findByRole('article'))
+    await notification.findByRole('button', { name: 'Watch issue' })
+    fireEvent.click(await header.findByRole('button', { name: 'Watch issue' }))
+    expect(await notification.findByRole('button', { name: 'Unwatch issue' })).toBeInTheDocument()
+    expect(header.getByRole('button', { name: 'Unwatch issue' })).toBeInTheDocument()
+    expect(watchIssue).toHaveBeenCalledExactlyOnceWith(issue.id)
+    fireEvent.click(notification.getByRole('button', { name: 'Unwatch issue' }))
+    expect(await header.findByRole('button', { name: 'Watch issue' })).toBeInTheDocument()
+    expect(notification.getByRole('button', { name: 'Watch issue' })).toBeInTheDocument()
+    expect(unwatchIssue).toHaveBeenCalledExactlyOnceWith(issue.id)
+  })
+
+  it('shows watcher loading and errors without hiding the issue', async () => {
+    let rejectWatchers!: (error: Error) => void
+    vi.mocked(getIssueWatchers).mockReturnValueOnce(new Promise((_, reject) => { rejectWatchers = reject }))
+    renderWatching()
+    expect(await screen.findByText('Loading watch status...')).toBeInTheDocument()
+    await act(async () => rejectWatchers(new Error('Unavailable')))
+    expect(await screen.findByText('Unable to load watch status')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: issue.title })).toBeInTheDocument()
+  })
+
+  it('does not request watchers for inaccessible issues', async () => {
+    vi.mocked(getIssue).mockRejectedValueOnce(new ApiError(404, 'ISSUE_NOT_FOUND', 'Issue not found'))
+    renderWatching()
+    expect(await screen.findByRole('heading', { name: 'Issue not found' })).toBeInTheDocument()
+    expect(getIssueWatchers).not.toHaveBeenCalled()
+    expect(screen.queryByRole('button', { name: /watch issue/i })).toBeNull()
+  })
+
+  it('removes the control when reloading issue details detects revoked access', async () => {
+    const client = renderWatching()
+    expect(await screen.findByRole('button', { name: 'Watch issue' })).toBeInTheDocument()
+    vi.mocked(getIssue).mockRejectedValueOnce(new ApiError(404, 'ISSUE_NOT_FOUND', 'Issue not found'))
+    await act(async () => { await client.invalidateQueries({ queryKey: ['issue', issue.id] }) })
+    expect(await screen.findByRole('heading', { name: 'Issue not found' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /watch issue/i })).toBeNull()
+  })
+
+  it('removes both watch buttons when a mutation detects revoked access', async () => {
+    renderWatching()
+    fireEvent.click(screen.getByRole('button', { name: 'Notifications' }))
+    await waitFor(() => expect(screen.getAllByRole('button', { name: 'Watch issue' })).toHaveLength(2))
+    const denied = new ApiError(404, 'ISSUE_NOT_FOUND', 'Issue not found')
+    vi.mocked(watchIssue).mockRejectedValueOnce(denied)
+    vi.mocked(getIssueWatchers).mockRejectedValue(denied)
+    fireEvent.click(screen.getAllByRole('button', { name: 'Watch issue' })[0])
+    await waitFor(() => expect(screen.getAllByText('Unable to load watch status')).toHaveLength(2))
+    expect(screen.queryByRole('button', { name: /watch issue/i })).toBeNull()
+  })
+})
+
+describe('issue deletion', () => {
 
   function CurrentLocation() {
     const location = useLocation()

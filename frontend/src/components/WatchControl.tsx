@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
+import { ApiError } from '../api/ApiError'
 import {
   getIssueWatchers,
   unwatchIssue,
@@ -12,13 +13,14 @@ interface WatchControlProps {
 
 export function WatchControl({ issueId }: WatchControlProps) {
   const queryClient = useQueryClient()
+  const queryKey = ['watchers', issueId]
 
   const {
     data,
     isPending,
     isError,
   } = useQuery({
-    queryKey: ['watchers', issueId],
+    queryKey,
     queryFn: () => getIssueWatchers(issueId),
   })
 
@@ -31,9 +33,12 @@ export function WatchControl({ issueId }: WatchControlProps) {
       }
     },
     onSuccess: async () => {
-      await queryClient.invalidateQueries({
-        queryKey: ['watchers', issueId],
-      })
+      await queryClient.invalidateQueries({ queryKey })
+    },
+    onError: async (error) => {
+      if (error instanceof ApiError && [401, 403, 404].includes(error.status)) {
+        await queryClient.resetQueries({ queryKey, exact: true })
+      }
     },
   })
 

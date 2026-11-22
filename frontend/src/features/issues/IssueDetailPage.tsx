@@ -22,6 +22,7 @@ import { refreshIssueActivityAfterIssueUpdate } from './activityRefresh'
 
 import { ApiError } from '../../api/ApiError'
 import { AuthContext } from '../../auth/authContextValue'
+import { WatchControl } from '../../components/WatchControl'
 import { WorkError } from '../../components/WorkError'
 import { IssuePriorityBadge, IssueStatusBadge, IssueTypeBadge } from './IssueBadges'
 import { issueDetailQuery } from './issueDetailQuery'
@@ -316,6 +317,7 @@ function IssueDetail({ issue, listPath, projectPath }: {
         </div>
         <div className="work-actions">
           <Link className="work-primary" to={`/issues/${encodeURIComponent(issue.id)}/edit`} state={{ listPath }}>Edit issue</Link>
+          {auth?.isAuthenticated && <WatchControl issueId={issue.id} />}
           {auth?.isAuthenticated && auth.user?.id === issue.reporter_id && (
             <button ref={deleteTrigger} type="button" className="work-secondary" onClick={() => setDeleteOpen(true)}>
               Delete Issue
