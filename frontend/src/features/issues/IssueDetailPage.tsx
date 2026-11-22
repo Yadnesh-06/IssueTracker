@@ -5,6 +5,7 @@ import { useState, type FormEvent } from 'react'
 import {
   createIssue,
   getIssueDetails,
+  updateIssueStoryPoints,
   type IssuePriority,
   type IssueStatus,
   type IssueType,
@@ -13,6 +14,7 @@ import { NotificationBell } from '../../components/NotificationBell'
 import { useUsers } from '../../hooks/useUsers'
 import { useAssigneeNames } from '../projects/useAssigneeNames'
 import { ActivityTimeline } from './ActivityTimeline'
+import { refreshIssueActivityAfterIssueUpdate } from './activityRefresh'
 
 const statusNames: Record<IssueStatus, string> = {
   todo: 'To Do',
@@ -44,6 +46,8 @@ export function IssueDetailPage() {
   const [assigneeSearch, setAssigneeSearch] = useState('')
   const [subtaskAssigneeId, setSubtaskAssigneeId] = useState<string | null>(null)
   const [createError, setCreateError] = useState<string | null>(null)
+  const [storyPointsDraft, setStoryPointsDraft] = useState<{ issueId: string; value: string } | null>(null)
+  const [storyPointsError, setStoryPointsError] = useState<string | null>(null)
   const assigneeResults = useUsers(assigneeSearch)
   const issueQuery = useQuery({
     queryKey: ['issue', issueId],
@@ -51,6 +55,9 @@ export function IssueDetailPage() {
     enabled: Boolean(issueId),
   })
   const issue = issueQuery.data
+  const storyPointsInput = issue && storyPointsDraft?.issueId === issue.id
+    ? storyPointsDraft.value
+    : issue?.story_points == null ? '' : String(issue.story_points)
   const assignees = useAssigneeNames([
     ...(issue?.assignee_id ? [issue.assignee_id] : []),
     ...(issue?.subtasks.flatMap((subtask) => subtask.assignee_id ? [subtask.assignee_id] : []) ?? []),
@@ -79,6 +86,25 @@ export function IssueDetailPage() {
     },
     onError: () => setCreateError('The subtask could not be created. Please try again.'),
   })
+  const updateStoryPointsMutation = useMutation({
+    mutationFn: () => updateIssueStoryPoints(
+      issue!.id,
+      storyPointsInput.trim() === '' ? null : Number(storyPointsInput),
+    ),
+    onSuccess: async (updatedIssue) => {
+      setStoryPointsDraft({
+        issueId: updatedIssue.id,
+        value: updatedIssue.story_points == null ? '' : String(updatedIssue.story_points),
+      })
+      setStoryPointsError(null)
+      refreshIssueActivityAfterIssueUpdate(queryClient, issue!.id)
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['issue', issueId] }),
+        queryClient.invalidateQueries({ queryKey: ['issues', { project: issue!.project_id }] }),
+      ])
+    },
+    onError: () => setStoryPointsError('Story points could not be saved. Please try again.'),
+  })
 
   if (issueQuery.isPending) {
     return <main className="workspace-page"><p className="workspace-state" role="status">Loading issue…</p></main>
@@ -91,6 +117,13 @@ export function IssueDetailPage() {
     event.preventDefault()
     if (!subtaskTitle.trim()) return
     createSubtaskMutation.mutate()
+  }
+
+  function submitStoryPoints(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!event.currentTarget.reportValidity()) return
+    setStoryPointsError(null)
+    updateStoryPointsMutation.mutate()
   }
 
   return (
@@ -122,6 +155,31 @@ export function IssueDetailPage() {
             <span>Created {new Date(issue.created_at).toLocaleDateString()}</span>
             <span>Assignee: {assignees.nameOf(issue.assignee_id) ?? 'Unassigned'}</span>
           </div>
+          <form className="story-points-form" onSubmit={submitStoryPoints}>
+            <label htmlFor="issue-story-points">Story points</label>
+            <div className="story-points-controls">
+              <input
+                id="issue-story-points"
+                type="number"
+                min="0"
+                max="9999.9"
+                step="0.1"
+                inputMode="decimal"
+                value={storyPointsInput}
+                onChange={(event) => setStoryPointsDraft({ issueId: issue.id, value: event.target.value })}
+                aria-describedby="story-points-help"
+              />
+              <span id="story-points-help">Current: {issue.story_points == null ? 'No estimate' : issue.story_points}</span>
+              <button
+                className="timeline-submit-button"
+                type="submit"
+                disabled={updateStoryPointsMutation.isPending || storyPointsInput === (issue.story_points == null ? '' : String(issue.story_points))}
+              >
+                {updateStoryPointsMutation.isPending ? 'Saving…' : 'Save estimate'}
+              </button>
+            </div>
+            {storyPointsError && <p className="workspace-inline-error" role="alert">{storyPointsError}</p>}
+          </form>
           <div className="issue-detail-description">
             <h2>Description</h2>
             {issue.description ? <p>{issue.description}</p> : <p className="workspace-muted">No description provided.</p>}

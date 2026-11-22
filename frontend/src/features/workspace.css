@@ -477,6 +477,42 @@ body {
   letter-spacing: -0.04em;
 }
 
+.story-points-form {
+  display: grid;
+  gap: 0.45rem;
+  margin-top: 1.25rem;
+  max-width: 30rem;
+}
+
+.story-points-form > label {
+  color: #59647a;
+  font-size: 0.78rem;
+  font-weight: 650;
+}
+
+.story-points-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+}
+
+.story-points-controls input {
+  width: 7rem;
+  border: 1px solid #d9deea;
+  border-radius: 8px;
+  background: #fff;
+  color: #26324a;
+  font: inherit;
+  padding: 0.55rem 0.65rem;
+}
+
+.story-points-controls span {
+  flex: 1;
+  color: #7a8499;
+  font-size: 0.75rem;
+}
+
 .issue-detail-description {
   margin-top: 2rem;
   border-top: 1px solid #edf0f5;

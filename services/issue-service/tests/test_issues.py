@@ -621,6 +621,42 @@ def test_patch_issue_returns_details_for_signed_in_user(stateless_client):
     assert update_mock.call_args.kwargs["data"].title == "Updated title"
 
 
+def test_patch_issue_accepts_zero_story_points(stateless_client):
+    user = authenticate_client(stateless_client)
+    issue = make_issue(user.id)
+    issue.story_points = Decimal(0)
+
+    with (
+        patch("app.api.issues.update_issue", return_value=issue) as update_mock,
+        patch("app.api.issues.get_issue_details", return_value=issue),
+    ):
+        response = stateless_client.patch(
+            f"/api/issues/{issue.id}",
+            headers=auth_headers(),
+            json={"story_points": 0},
+        )
+
+    assert response.status_code == 200
+    assert Decimal(response.json()["story_points"]) == Decimal(0)
+    assert update_mock.call_args.kwargs["data"].story_points == Decimal(0)
+
+
+@pytest.mark.parametrize("story_points", [-0.1, -1])
+def test_patch_issue_rejects_negative_story_points(stateless_client, story_points):
+    authenticate_client(stateless_client)
+
+    with patch("app.api.issues.update_issue") as update_mock:
+        response = stateless_client.patch(
+            f"/api/issues/{uuid4()}",
+            headers=auth_headers(),
+            json={"story_points": story_points},
+        )
+
+    assert response.status_code == 422
+    assert response.json()["code"] == "VALIDATION_ERROR"
+    update_mock.assert_not_called()
+
+
 def test_put_issue_replaces_editable_fields(stateless_client):
     user = authenticate_client(stateless_client)
     issue = make_issue(user.id)
@@ -795,3 +831,21 @@ def test_create_issue_with_invalid_payload_returns_422(client):
     )
 
     assert response.status_code == 422
+
+
+def test_create_issue_rejects_negative_story_points(stateless_client):
+    authenticate_client(stateless_client)
+
+    response = stateless_client.post(
+        "/api/issues",
+        headers=auth_headers(),
+        json={
+            "project_id": str(uuid4()),
+            "type": "task",
+            "title": "Negative estimate",
+            "story_points": -1,
+        },
+    )
+
+    assert response.status_code == 422
+    assert response.json()["code"] == "VALIDATION_ERROR"
