@@ -13,7 +13,11 @@ from app.models import Project, ProjectMember
 from app.schemas import ProjectCreate, ProjectResponse
 from app.schemas.project_member import ProjectMemberCreate, ProjectMemberResponse
 from app.services.auth_client import AuthServiceUnavailableError, validate_active_user
-from app.services.project_access import find_membership, require_project_member
+from app.services.project_access import (
+    find_membership,
+    project_ids_for,
+    require_project_member,
+)
 
 router = APIRouter(
     prefix="/projects",
@@ -78,7 +82,11 @@ def get_projects(
     offset: Annotated[int, Query(ge=0)] = 0,
 ):
     projects = db.scalars(
-        select(Project).order_by(Project.key).limit(limit).offset(offset)
+        select(Project)
+        .where(Project.id.in_(project_ids_for(current_user.id)))
+        .order_by(Project.key)
+        .limit(limit)
+        .offset(offset)
     ).all()
 
     return projects

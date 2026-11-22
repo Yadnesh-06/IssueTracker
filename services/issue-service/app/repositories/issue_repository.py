@@ -56,7 +56,6 @@ def get_issue_subtasks(
     )
 
 
-
 def get_issue_links(db: Session, issue_id: UUID) -> list[dict]:
     """Fetch linked issues in either direction with the visible relationship."""
     outgoing = db.execute(
@@ -81,7 +80,6 @@ def get_issue_links(db: Session, issue_id: UUID) -> list[dict]:
         .where(IssueLink.linked_issue_id == issue_id)
     ).all()
 
-
     links = [
         {
             "linked_issue_id": row.id,
@@ -103,6 +101,10 @@ def get_issue_links(db: Session, issue_id: UUID) -> list[dict]:
 
     return sorted(links, key=lambda link: link["linked_issue_key"])
 
+
+from app.services.project_access import project_ids_for
+
+
 def list_issues(
     db: Session,
     *,
@@ -121,9 +123,12 @@ def list_issues(
     sprint_id: UUID | None = None,
     backlog_only: bool = False,
     active_sprint_only: bool = False,
+    viewer_id: UUID | None = None,
 ) -> tuple[list[tuple[Issue, str | None]], int]:
     """Return a filtered issue page and its total matching row count."""
     filters = []
+    if viewer_id is not None:
+        filters.append(Issue.project_id.in_(project_ids_for(viewer_id)))
     if project_id is not None:
         filters.append(Issue.project_id == project_id)
     if statuses is not None:

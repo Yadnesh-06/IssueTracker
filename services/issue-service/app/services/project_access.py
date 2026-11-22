@@ -1,9 +1,13 @@
+from typing import Annotated
 from uuid import UUID
 
-from fastapi import HTTPException
+from common.auth import CurrentUser, get_current_user
+from fastapi import Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.database import get_db
+from app.models.issue import Issue
 from app.models.project_member import ProjectMember
 
 
@@ -38,3 +42,20 @@ def require_project_member(
             },
         )
     return membership
+
+
+def require_issue_access(
+    issue_id: UUID,
+    current_user: Annotated[CurrentUser, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+) -> UUID:
+    project_id = db.scalar(
+        select(Issue.project_id).where(
+            Issue.id == issue_id, Issue.project_id.in_(project_ids_for(current_user.id))
+        )
+    )
+    if project_id is None:
+        raise HTTPException(
+            404, detail={"code": "ISSUE_NOT_FOUND", "message": "Issue not found"}
+        )
+    return project_id

@@ -50,11 +50,20 @@ from app.services.issue_service import (
     rank_issue,
     update_issue,
 )
+from app.services.project_access import (
+    find_membership,
+    require_issue_access,
+    require_project_member,
+)
 
 router = APIRouter(prefix="/issues", tags=["Issues"])
 
 
-@router.patch("/{issue_id}/rank", response_model=IssueRankResponse)
+@router.patch(
+    "/{issue_id}/rank",
+    response_model=IssueRankResponse,
+    dependencies=[Depends(require_issue_access)],
+)
 def rank_issue_endpoint(
     issue_id: UUID,
     data: IssueRankUpdate,
@@ -102,6 +111,8 @@ def list_issues_endpoint(
     offset: Annotated[int, Query(ge=0)] = 0,
     sprint: str | None = None,
 ) -> IssueListResponse:
+    if project is not None:
+        require_project_member(db, project, _current_user.id)
     sprint_id = None
     backlog_only = sprint == "none"
     active_sprint_only = sprint == "active"
@@ -144,6 +155,7 @@ def list_issues_endpoint(
     return list_issues(
         db,
         project_id=project,
+        viewer_id=_current_user.id,
         statuses=statuses,
         priorities=priorities,
         types=types,
@@ -161,12 +173,20 @@ def list_issues_endpoint(
     )
 
 
+def _validate_assignee_membership(
+    db: Session, project_id: UUID, assignee_id: UUID | None
+):
+    if assignee_id is not None and find_membership(db, project_id, assignee_id) is None:
+        raise InvalidAssigneeError()
+
+
 def _update_issue_response(
     issue_id: UUID,
     data: IssuePatch | IssueReplace,
     request: Request,
     current_user: CurrentUser,
     db: Session,
+    project_id: UUID,
 ) -> IssueDetail:
     if {"project_id", "parent_id"}.intersection(data.model_fields_set):
         raise HTTPException(
@@ -178,6 +198,7 @@ def _update_issue_response(
         )
 
     try:
+        _validate_assignee_membership(db, project_id, data.assignee_id)
         issue = update_issue(
             db=db,
             issue_id=issue_id,
@@ -193,7 +214,7 @@ def _update_issue_response(
     except InvalidAssigneeError as exc:
         raise AppError(
             code="INVALID_ASSIGNEE",
-            message="Assignee is not an active user.",
+            message="Assignee must be an active project member.",
             status=status.HTTP_422_UNPROCESSABLE_CONTENT,
             details={"field": "assignee_id"},
         ) from exc
@@ -245,6 +266,7 @@ def replace_issue_endpoint(
     data: IssueReplace,
     request: Request,
     current_user: Annotated[CurrentUser, Depends(get_current_user)],
+    project_id: Annotated[UUID, Depends(require_issue_access)],
     db: Annotated[Session, Depends(get_db)],
 ) -> IssueDetail:
     return _update_issue_response(
@@ -253,6 +275,7 @@ def replace_issue_endpoint(
         request,
         current_user,
         db,
+        project_id,
     )
 
 
@@ -262,6 +285,7 @@ def patch_issue_endpoint(
     data: IssuePatch,
     request: Request,
     current_user: Annotated[CurrentUser, Depends(get_current_user)],
+    project_id: Annotated[UUID, Depends(require_issue_access)],
     db: Annotated[Session, Depends(get_db)],
 ) -> IssueDetail:
     return _update_issue_response(
@@ -270,10 +294,15 @@ def patch_issue_endpoint(
         request,
         current_user,
         db,
+        project_id,
     )
 
 
-@router.get("/{issue_id}", response_model=IssueDetail)
+@router.get(
+    "/{issue_id}",
+    response_model=IssueDetail,
+    dependencies=[Depends(require_issue_access)],
+)
 def get_issue_endpoint(
     issue_id: UUID,
     _current_user: Annotated[CurrentUser, Depends(get_current_user)],
@@ -297,6 +326,7 @@ def get_issue_endpoint(
     "/{issue_id}",
     status_code=status.HTTP_204_NO_CONTENT,
     response_class=Response,
+    dependencies=[Depends(require_issue_access)],
 )
 def delete_issue_endpoint(
     issue_id: UUID,
@@ -347,7 +377,9 @@ def create_issue_endpoint(
     current_user: Annotated[CurrentUser, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ) -> IssueResponse:
+    require_project_member(db, data.project_id, current_user.id)
     try:
+        _validate_assignee_membership(db, data.project_id, data.assignee_id)
         issue = create_issue(
             db=db,
             data=data,
@@ -386,7 +418,7 @@ def create_issue_endpoint(
     except InvalidAssigneeError as exc:
         raise AppError(
             code="INVALID_ASSIGNEE",
-            message="Assignee is not an active user.",
+            message="Assignee must be an active project member.",
             status=status.HTTP_422_UNPROCESSABLE_CONTENT,
             details={"field": "assignee_id"},
         ) from exc
@@ -409,13 +441,19 @@ def create_issue_endpoint(
             },
         ) from exc
 
-@router.post("/{issue_id}/links", response_model=IssueDetail)
+
+@router.post(
+    "/{issue_id}/links",
+    response_model=IssueDetail,
+    dependencies=[Depends(require_issue_access)],
+)
 def create_issue_link_endpoint(
     issue_id: UUID,
     data: IssueLinkCreate,
     _current_user: Annotated[CurrentUser, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ) -> IssueDetail:
+    require_issue_access(data.linked_issue_id, _current_user, db)
     try:
         create_issue_link(
             db,
@@ -458,6 +496,7 @@ def create_issue_link_endpoint(
     "/{issue_id}/links/{linked_issue_id}",
     status_code=status.HTTP_204_NO_CONTENT,
     response_class=Response,
+    dependencies=[Depends(require_issue_access)],
 )
 def delete_issue_link_endpoint(
     issue_id: UUID,

@@ -23,7 +23,9 @@ def membership_context(client):
 
 def test_membership_lifecycle(client, membership_context, monkeypatch):
     login, path, admin, member, outsider = membership_context
-    monkeypatch.setattr(projects, "validate_active_user", lambda user_id: user_id == member)
+    monkeypatch.setattr(
+        projects, "validate_active_user", lambda user_id: user_id == member
+    )
     assert [(row["user_id"], row["role"]) for row in client.get(path).json()] == [
         (str(admin), "admin")
     ]
@@ -58,3 +60,54 @@ def test_member_validation_unavailable(client, membership_context, monkeypatch):
     monkeypatch.setattr(projects, "validate_active_user", unavailable)
     assert client.post(path, json={"user_id": str(member)}).status_code == 503
     assert len(client.get(path).json()) == 1
+
+
+def test_private_resources_follow_membership(client, membership_context, monkeypatch):
+    login, path, admin, member, outsider = membership_context
+    project_id = path.split("/")[-2]
+    monkeypatch.setattr(
+        projects, "validate_active_user", lambda user_id: user_id == member
+    )
+    issue_data = {"project_id": project_id, "type": "task", "title": "Private issue"}
+    assert (
+        client.post(
+            "/api/issues", json={**issue_data, "assignee_id": str(outsider)}
+        ).status_code
+        == 422
+    )
+    issue = client.post("/api/issues", json=issue_data)
+    assert issue.status_code == 201
+    issue_id = issue.json()["id"]
+    sprint = client.post(
+        "/api/sprints", json={"project_id": project_id, "name": "Private"}
+    )
+    assert sprint.status_code == 201
+    sprint_id = sprint.json()["id"]
+    assert client.post(path, json={"user_id": str(member)}).status_code == 201
+
+    def assert_hidden():
+        assert client.get("/api/projects").json() == []
+        assert client.get("/api/issues").json()["total"] == 0
+        assert client.get("/api/sprints").json()["items"] == []
+        assert client.get(f"/api/issues?project={project_id}").status_code == 404
+        assert client.get(f"/api/sprints?project={project_id}").status_code == 404
+        assert client.get(f"/api/issues/{issue_id}").status_code == 404
+        assert client.get(f"/internal/issues/{issue_id}").status_code == 404
+        assert (
+            client.patch(
+                f"/api/issues/{issue_id}", json={"title": "Changed"}
+            ).status_code
+            == 404
+        )
+        assert client.post(f"/api/sprints/{sprint_id}/start").status_code == 404
+
+    login(outsider)
+    assert_hidden()
+    login(member)
+    assert client.get(f"/api/issues/{issue_id}").status_code == 200
+    assert client.get(f"/internal/issues/{issue_id}").status_code == 200
+    assert client.get(f"/api/sprints?project={project_id}").status_code == 200
+    login(admin)
+    assert client.delete(f"{path}/{member}").status_code == 204
+    login(member)
+    assert_hidden()

@@ -1,6 +1,7 @@
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
+from typing import Annotated
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -8,6 +9,7 @@ import pytest
 from app.database import get_db
 from app.main import app
 from app.models import Issue, IssuePriority, IssueStatus, IssueType, Project
+from app.models.project_member import ProjectMember
 from app.services.auth_client import AuthServiceUnavailableError
 from app.services.issue_service import (
     InvalidAssigneeError,
@@ -18,13 +20,15 @@ from app.services.issue_service import (
     ParentIssueNotFoundError,
     ProjectNotFoundError,
 )
+from app.services.project_access import require_issue_access
 from common.auth import CurrentUser, get_current_user
+from fastapi import Depends
 from fastapi.testclient import TestClient
 
 
-def authenticate_client(client):
+def authenticate_client(client, user_id=None):
     user = CurrentUser(
-        id=uuid4(),
+        id=user_id or uuid4(),
         username="issue_test_user",
     )
     app.dependency_overrides[get_current_user] = lambda: user
@@ -41,6 +45,13 @@ def stateless_client():
         yield None
 
     app.dependency_overrides[get_db] = override_get_db
+
+    def mock_issue_access(
+        current_user: Annotated[CurrentUser, Depends(get_current_user)],
+    ):
+        return uuid4()
+
+    app.dependency_overrides[require_issue_access] = mock_issue_access
 
     try:
         with TestClient(app, raise_server_exceptions=False) as test_client:
@@ -99,6 +110,12 @@ def issue_list_data(db_session):
 
     reporter_id = uuid4()
     assignee_id = uuid4()
+    db_session.add_all(
+        [
+            ProjectMember(project_id=row.id, user_id=reporter_id, role="admin")
+            for row in (project, other_project)
+        ]
+    )
     created_at = datetime(2026, 1, 1, tzinfo=UTC)
     parent = Issue(
         project_id=project.id,
@@ -163,6 +180,7 @@ def issue_list_data(db_session):
 
     return {
         "project": project,
+        "reporter_id": reporter_id,
         "parent": parent,
         "unassigned": unassigned,
         "assigned": assigned,
@@ -174,10 +192,13 @@ def test_create_issue_returns_201(client):
     user = authenticate_client(client)
     issue = make_issue(user.id)
 
-    with patch(
-        "app.api.issues.create_issue",
-        return_value=issue,
-    ) as create_issue_mock:
+    with (
+        patch("app.api.issues.require_project_member"),
+        patch(
+            "app.api.issues.create_issue",
+            return_value=issue,
+        ) as create_issue_mock,
+    ):
         response = client.post(
             "/api/issues",
             headers=auth_headers(),
@@ -306,7 +327,7 @@ def test_internal_issue_lookup_returns_activity_metadata(
     client,
     issue_list_data,
 ):
-    authenticate_client(client)
+    authenticate_client(client, issue_list_data["reporter_id"])
     issue = issue_list_data["unassigned"]
 
     response = client.get(
@@ -374,7 +395,7 @@ def test_list_issues_returns_snake_case_page_with_parent_key(
     client,
     issue_list_data,
 ):
-    authenticate_client(client)
+    authenticate_client(client, issue_list_data["reporter_id"])
     project = issue_list_data["project"]
 
     response = client.get(
@@ -408,7 +429,7 @@ def test_list_issues_default_order_and_maximum_limit(
     client,
     issue_list_data,
 ):
-    authenticate_client(client)
+    authenticate_client(client, issue_list_data["reporter_id"])
     project = issue_list_data["project"]
 
     response = client.get(
@@ -433,7 +454,7 @@ def test_list_issues_combines_repeatable_filters_with_and(
     client,
     issue_list_data,
 ):
-    authenticate_client(client)
+    authenticate_client(client, issue_list_data["reporter_id"])
     project = issue_list_data["project"]
     parent = issue_list_data["parent"]
     params = [
@@ -469,7 +490,7 @@ def test_list_issues_search_matches_title_typos_with_project_filters(
     client,
     issue_list_data,
 ):
-    authenticate_client(client)
+    authenticate_client(client, issue_list_data["reporter_id"])
     project = issue_list_data["project"]
     response = client.get(
         "/api/issues",
@@ -493,7 +514,7 @@ def test_list_issues_search_is_case_insensitive_and_ranked_by_similarity(
     client,
     issue_list_data,
 ):
-    authenticate_client(client)
+    authenticate_client(client, issue_list_data["reporter_id"])
 
     response = client.get(
         "/api/issues",
@@ -514,7 +535,7 @@ def test_list_issues_search_with_short_query_uses_substring_match(
     client,
     issue_list_data,
 ):
-    authenticate_client(client)
+    authenticate_client(client, issue_list_data["reporter_id"])
 
     response = client.get(
         "/api/issues",
@@ -534,7 +555,7 @@ def test_list_issues_search_with_unrelated_title_returns_empty_page(
     client,
     issue_list_data,
 ):
-    authenticate_client(client)
+    authenticate_client(client, issue_list_data["reporter_id"])
 
     response = client.get(
         "/api/issues",
@@ -551,7 +572,7 @@ def test_list_issues_search_with_unrelated_title_returns_empty_page(
 
 
 def test_list_issues_filters_by_assignee_uuid(client, issue_list_data):
-    authenticate_client(client)
+    authenticate_client(client, issue_list_data["reporter_id"])
 
     response = client.get(
         "/api/issues",
@@ -861,9 +882,12 @@ def test_create_issue_error_responses(
 ):
     authenticate_client(client)
 
-    with patch(
-        "app.api.issues.create_issue",
-        side_effect=error,
+    with (
+        patch("app.api.issues.require_project_member"),
+        patch(
+            "app.api.issues.create_issue",
+            side_effect=error,
+        ),
     ):
         response = client.post(
             "/api/issues",
@@ -938,7 +962,10 @@ def test_create_issue_allows_equal_leap_day_dates(stateless_client):
     issue.start_date = date(2024, 2, 29)
     issue.due_date = date(2024, 2, 29)
 
-    with patch("app.api.issues.create_issue", return_value=issue) as create_mock:
+    with (
+        patch("app.api.issues.require_project_member"),
+        patch("app.api.issues.create_issue", return_value=issue) as create_mock,
+    ):
         response = stateless_client.post(
             "/api/issues",
             headers=auth_headers(),

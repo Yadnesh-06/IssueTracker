@@ -9,13 +9,18 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.models import Issue, IssueStatus, OutboxEvent, Project, Sprint, SprintState
+from app.models import Issue, IssueStatus, OutboxEvent, Sprint, SprintState
 from app.schemas.sprint import (
     SprintCompleteResponse,
     SprintCreate,
     SprintListResponse,
     SprintPatch,
     SprintResponse,
+)
+from app.services.project_access import (
+    find_membership,
+    project_ids_for,
+    require_project_member,
 )
 
 router = APIRouter(prefix="/sprints", tags=["Sprints"])
@@ -33,10 +38,7 @@ def create_sprint(
     _user: Annotated[CurrentUser, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ):
-    if db.get(Project, data.project_id) is None:
-        raise _http_error(
-            "PROJECT_NOT_FOUND", "Project not found", status.HTTP_404_NOT_FOUND
-        )
+    require_project_member(db, data.project_id, _user.id)
     sprint = Sprint(**data.model_dump())
     db.add(sprint)
     db.commit()
@@ -51,8 +53,9 @@ def list_sprints(
     project: UUID | None = None,
     state: SprintState | None = None,
 ):
-    query = select(Sprint)
+    query = select(Sprint).where(Sprint.project_id.in_(project_ids_for(_user.id)))
     if project is not None:
+        require_project_member(db, project, _user.id)
         query = query.where(Sprint.project_id == project)
     if state is not None:
         query = query.where(Sprint.state == state)
@@ -68,7 +71,7 @@ def patch_sprint(
     db: Annotated[Session, Depends(get_db)],
 ):
     sprint = db.get(Sprint, sprint_id)
-    if sprint is None:
+    if sprint is None or find_membership(db, sprint.project_id, _user.id) is None:
         raise _http_error(
             "SPRINT_NOT_FOUND", "Sprint not found", status.HTTP_404_NOT_FOUND
         )
@@ -101,7 +104,7 @@ def start_sprint(
     db: Annotated[Session, Depends(get_db)],
 ):
     sprint = db.get(Sprint, sprint_id)
-    if sprint is None:
+    if sprint is None or find_membership(db, sprint.project_id, _user.id) is None:
         raise _http_error(
             "SPRINT_NOT_FOUND", "Sprint not found", status.HTTP_404_NOT_FOUND
         )
@@ -133,7 +136,7 @@ def complete_sprint(
     db: Annotated[Session, Depends(get_db)],
 ):
     sprint = db.scalar(select(Sprint).where(Sprint.id == sprint_id).with_for_update())
-    if sprint is None:
+    if sprint is None or find_membership(db, sprint.project_id, _user.id) is None:
         raise _http_error(
             "SPRINT_NOT_FOUND", "Sprint not found", status.HTTP_404_NOT_FOUND
         )

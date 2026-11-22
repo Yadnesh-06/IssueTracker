@@ -1,7 +1,7 @@
 import uuid
 
 from app.main import app
-from app.models import Project
+from app.models import Project, ProjectMember
 from common.auth import CurrentUser, get_current_user
 
 
@@ -67,7 +67,7 @@ def test_create_project_with_invalid_key_returns_422(client):
 
 
 def test_list_projects(client, db_session):
-    authenticate_client(client)
+    user = authenticate_client(client)
 
     suffix = "".join(
         chr(ord("A") + int(char, 16) % 26) for char in uuid.uuid4().hex[:6]
@@ -88,6 +88,13 @@ def test_list_projects(client, db_session):
 
     db_session.add_all(projects)
     db_session.flush()
+    db_session.add_all(
+        [
+            ProjectMember(project_id=project.id, user_id=user.id, role="admin")
+            for project in projects
+        ]
+    )
+    db_session.flush()
 
     response = client.get("/api/projects")
 
@@ -101,7 +108,7 @@ def test_list_projects(client, db_session):
 
 
 def test_list_projects_supports_pagination(client, db_session):
-    authenticate_client(client)
+    user = authenticate_client(client)
 
     suffix = "".join(
         chr(ord("A") + int(char, 16) % 26) for char in uuid.uuid4().hex[:6]
@@ -117,6 +124,13 @@ def test_list_projects_supports_pagination(client, db_session):
     ]
 
     db_session.add_all(projects)
+    db_session.flush()
+    db_session.add_all(
+        [
+            ProjectMember(project_id=project.id, user_id=user.id, role="admin")
+            for project in projects
+        ]
+    )
     db_session.flush()
 
     response = client.get(

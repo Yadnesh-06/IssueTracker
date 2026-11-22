@@ -180,6 +180,7 @@ def list_issues(
     sprint_id: UUID | None = None,
     backlog_only: bool = False,
     active_sprint_only: bool = False,
+    viewer_id: UUID | None = None,
 ) -> IssueListResponse:
     rows, total = query_issues(
         db,
@@ -195,6 +196,7 @@ def list_issues(
         sprint_id=sprint_id,
         backlog_only=backlog_only,
         active_sprint_only=active_sprint_only,
+        viewer_id=viewer_id,
         order=order,
         limit=limit,
         offset=offset,
