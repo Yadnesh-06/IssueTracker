@@ -38,20 +38,18 @@ test:
   services:
     - name: postgres:17
       alias: postgres
+      entrypoint: ["/bin/sh", "-ec"]
+      command:
+        - |
+          run_id=$(printf '%032x' "${CI_JOB_ID:?CI_JOB_ID is required}")
+          export PGDATA="/var/lib/postgresql/data/ci-$run_id"
+          exec docker-entrypoint.sh postgres -c listen_addresses=127.0.0.1 -c "issuetracker.test_run=$run_id"
   variables:
+    # Use the service entrypoint declared above instead of the image default.
+    FF_KUBERNETES_HONOR_ENTRYPOINT: "false"
     POSTGRES_DB: auth_test_db
     POSTGRES_USER: auth_user
     POSTGRES_PASSWORD: ci_test_password
-    AUTH_DB_PASSWORD: ci_test_password
-    ISSUE_DB_PASSWORD: ci_issue_test_password
-    AUTH_DB_HOST: postgres
-    AUTH_DB_PORT: "5432"
-    AUTH_DB_NAME: auth_test_db
-    ISSUE_DB_HOST: postgres
-    ISSUE_DB_PORT: "5432"
-    ISSUE_DB_NAME: issue_db
-    ISSUE_DB_USER: issue_user
-    ISSUE_DATABASE_URL: postgresql+psycopg://issue_user:ci_issue_test_password@postgres:5432/issue_db
   before_script:
     - apt-get update && apt-get install -y --no-install-recommends curl ca-certificates openssl postgresql-client && rm -rf /var/lib/apt/lists/*
     - curl -LsSf https://astral.sh/uv/install.sh | env UV_VERSION="$UV_VERSION" sh
@@ -64,14 +62,48 @@ test:
     - chmod 644 secrets/jwt/public.pem
     - uv sync --frozen --all-groups
   script:
+    - |
+      set +x
+      TEST_POSTGRES_RUN_ID=$(printf '%032x' "${CI_JOB_ID:?CI_JOB_ID is required}")
+      export TEST_POSTGRES_RUN_ID
+      export TEST_POSTGRES_DATA_DIRECTORY="/var/lib/postgresql/data/ci-$TEST_POSTGRES_RUN_ID"
+      export AUTH_DB_HOST=127.0.0.1 AUTH_DB_PORT=5432 AUTH_DB_NAME=auth_test_db
+      export AUTH_DB_PASSWORD="$POSTGRES_PASSWORD"
+      export TEST_AUTH_DATABASE_URL="postgresql+psycopg://auth_user:$AUTH_DB_PASSWORD@127.0.0.1:5432/auth_test_db"
+      export TEST_ISSUE_DATABASE_URL="postgresql+psycopg://auth_user:$AUTH_DB_PASSWORD@127.0.0.1:5432/issue_test_db"
+
+      for attempt in $(seq 1 30); do
+        if env -i PATH="$PATH" pg_isready -q -h 127.0.0.1 -p 5432 -U auth_user -d auth_test_db; then
+          break
+        fi
+        if [ "$attempt" -eq 30 ]; then
+          echo "Disposable PostgreSQL did not become ready on loopback" >&2
+          exit 1
+        fi
+        sleep 1
+      done
+
+      PYTHONPATH=shared uv run --frozen --no-sync python - <<'PY'
+      from sqlalchemy import create_engine
+
+      from common.tests.backend_support import verify_test_database
+
+      auth_url = verify_test_database("TEST_AUTH_DATABASE_URL", "auth_test_db")
+      engine = create_engine(auth_url, isolation_level="AUTOCOMMIT", hide_parameters=True)
+      try:
+          with engine.connect() as connection:
+              connection.exec_driver_sql("CREATE DATABASE issue_test_db")
+      finally:
+          engine.dispose()
+      verify_test_database("TEST_ISSUE_DATABASE_URL", "issue_test_db")
+      print("Verified both disposable PostgreSQL databases on loopback")
+      PY
     - cd services/auth-service && PYTHONPATH=.:../../shared uv run --frozen --no-sync alembic upgrade head
     - cd ../..
-    - PGPASSWORD="$POSTGRES_PASSWORD" psql -h postgres -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "CREATE USER issue_user WITH PASSWORD 'ci_issue_test_password';"
-    - PGPASSWORD="$POSTGRES_PASSWORD" psql -h postgres -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "CREATE DATABASE issue_db OWNER issue_user;"
-    - cd services/issue-service && DATABASE_URL="$ISSUE_DATABASE_URL" PYTHONPATH=.:../../shared uv run --frozen --no-sync alembic upgrade head
+    - cd services/issue-service && DATABASE_URL="$TEST_ISSUE_DATABASE_URL" PYTHONPATH=.:../../shared uv run --frozen --no-sync alembic upgrade head
     - cd ../..
     - PYTHONPATH=services/auth-service:shared uv run --frozen --no-sync python -m pytest -v services/auth-service/tests
-    - DATABASE_URL="$ISSUE_DATABASE_URL" PYTHONPATH=services/issue-service:shared uv run --frozen --no-sync python -m pytest -v services/issue-service/tests
+    - PYTHONPATH=services/issue-service:shared uv run --frozen --no-sync python -m pytest -v services/issue-service/tests
     - PYTHONPATH=shared uv run --frozen --no-sync python -m pytest -v shared/common/tests
 
 build:
