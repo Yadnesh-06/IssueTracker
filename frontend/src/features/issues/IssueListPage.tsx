@@ -81,6 +81,7 @@ export function IssueListPage() {
           <div className="work-actions">
             <Link className="work-secondary" to={`/backlog?project=${encodeURIComponent(project)}`}>Backlog</Link>
             <Link className="work-secondary" to={`/board?project=${encodeURIComponent(project)}`}>Sprint board</Link>
+            <Link className="work-secondary" to={`/projects/${encodeURIComponent(project)}/members`}>Members</Link>
             <Link className="work-secondary" to="/issues">View all issues</Link>
             <Link className="work-primary" to={`/projects/${encodeURIComponent(project)}/issues/new`} state={{ listPath }}>
               <span aria-hidden="true">＋</span> Create issue

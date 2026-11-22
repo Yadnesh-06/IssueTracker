@@ -1,4 +1,4 @@
-.work-app {
+:is(.work-app, .project-members-view) {
   --work-bg: #f2f5fa;
   --work-surface: #fff;
   --work-text: #17243c;
@@ -12,6 +12,9 @@
   --work-gap: 1.25rem;
   --work-shadow: 0 1px 3px rgb(25 48 91 / 7%);
   --work-header-height: 4.25rem;
+}
+
+.work-app {
   --work-sidebar-width: 15rem;
   min-height: 100vh;
   display: grid;
@@ -92,13 +95,13 @@
 .work-app h2 { font-size: 1.08rem; font-weight: 725; margin-bottom: .65rem; }
 .work-breadcrumb { display: flex; flex-wrap: wrap; align-items: center; gap: .55rem; margin-bottom: .9rem; font-size: .83rem; color: var(--work-muted); font-weight: 550; }
 
-.work-app button:not(.notification-bell, .work-primary), .work-app .work-secondary {
+:is(.work-app, .project-members-view) button:not(.notification-bell, .work-primary), :is(.work-app, .project-members-view) .work-secondary {
   border: 1px solid var(--work-input);
   background: var(--work-surface);
   color: var(--work-text);
 }
 
-.work-app button:not(.notification-bell), .work-app .work-primary, .work-app .work-secondary {
+:is(.work-app, .project-members-view) button:not(.notification-bell), :is(.work-app, .project-members-view) .work-primary, :is(.work-app, .project-members-view) .work-secondary {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -112,13 +115,13 @@
   cursor: pointer;
 }
 
-.work-app button:not(.notification-bell, .work-primary):enabled:hover, .work-app .work-secondary:hover {
+:is(.work-app, .project-members-view) button:not(.notification-bell, .work-primary):enabled:hover, :is(.work-app, .project-members-view) .work-secondary:hover {
   background: var(--work-tint);
 }
 
-.work-app .work-primary { border: 1px solid var(--work-primary); background: var(--work-primary); color: white; }
-.work-app .work-primary:not(:disabled):hover { background: var(--work-primary-hover); }
-.work-app button:disabled { opacity: .55; cursor: default; }
+:is(.work-app, .project-members-view) .work-primary { border: 1px solid var(--work-primary); background: var(--work-primary); color: white; }
+:is(.work-app, .project-members-view) .work-primary:not(:disabled):hover { background: var(--work-primary-hover); }
+:is(.work-app, .project-members-view) button:disabled { opacity: .55; cursor: default; }
 .work-panel, .work-dialog, .work-form {
   border: 1px solid var(--work-border);
   border-radius: var(--work-radius);
@@ -131,8 +134,8 @@
 .work-dialog::backdrop { background: rgb(16 29 55 / 55%); }
 .work-dialog .work-form { border: 0; padding: 0; box-shadow: none; }
 .work-form, .work-form fieldset { display: grid; gap: .9rem; min-width: 0; }
-.work-app label { display: grid; gap: .35rem; font-size: .875rem; font-weight: 675; }
-.work-app input, .work-app select, .work-app textarea {
+:is(.work-app, .project-members-view) label { display: grid; gap: .35rem; font-size: .875rem; font-weight: 675; }
+:is(.work-app, .project-members-view) input, .work-app select, .work-app textarea {
   width: 100%;
   min-width: 0;
   min-height: 2.65rem;
@@ -145,7 +148,7 @@
   font-weight: 400;
 }
 
-.work-app :focus-visible { outline: 2px solid var(--work-primary); outline-offset: 3px; }
+:is(.work-app, .project-members-view) :focus-visible { outline: 2px solid var(--work-primary); outline-offset: 3px; }
 .work-app :is(input, select, textarea) { scroll-margin-top: calc(var(--work-header-height) + 1rem); }
 .work-error, .work-success { margin-bottom: .9rem; padding: .8rem 1rem; border: 1px solid; border-radius: .55rem; }
 .work-error { background: #fff2f2; border-color: #f5cccc; color: #93212b; }
@@ -308,4 +311,39 @@
 @media (min-width: 23rem) and (max-width: 42rem) {
   .work-editor .work-form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .work-editor .work-form-grid label:has([name="assignee_id"], [name="parent_id"]) { grid-column: 1 / -1; }
+}
+
+
+.project-member-list {
+  display: grid;
+  gap: .5rem;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.project-member-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .75rem;
+  padding: .65rem 0;
+  border-bottom: 1px solid var(--work-border, #e7e9f0);
+}
+
+.project-member-row > :first-child {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+
+.project-members-view .project-member-list label {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+}
+
+.project-member-list input[type="checkbox"] {
+  width: auto;
+  min-height: 0;
+  accent-color: var(--work-primary);
 }

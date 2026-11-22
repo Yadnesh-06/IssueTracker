@@ -30,3 +30,19 @@ export async function getUsersByIds(ids: string[]): Promise<UserSummary[]> {
 
   return responses.flatMap((response) => response.users)
 }
+
+
+export interface UserSearchResult {
+  id: string
+  username: string
+  display_name: string | null
+}
+
+export async function searchUsers(query: string, signal?: AbortSignal) {
+  const params = new URLSearchParams({ q: query, limit: '10' })
+  const response = await apiFetch<{ users: UserSearchResult[] }>(
+    `/api/users/search?${params}`,
+    { signal },
+  )
+  return response.users
+}

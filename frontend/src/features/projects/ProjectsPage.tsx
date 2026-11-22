@@ -169,10 +169,6 @@ export function ProjectsPage() {
                     </div>
                     <span className="work-project-card-link">View issues <span aria-hidden="true">→</span></span>
                   </Link>
-                  <div className="work-actions">
-                    <Link className="work-secondary" to={`/projects/${encodeURIComponent(project.id)}/backlog`} aria-label={`${project.name} backlog`}>Backlog</Link>
-                    <Link className="work-secondary" to={`/projects/${encodeURIComponent(project.id)}/board`} aria-label={`${project.name} board`}>Board</Link>
-                  </div>
                 </li>
               ))}
             </ul>
