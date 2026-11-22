@@ -193,6 +193,7 @@ class IssueSubtaskResponse(BaseModel):
     title: str
     status: IssueStatus
     assignee_id: UUID | None
+    priority: IssuePriority
     type: IssueType
 
 
