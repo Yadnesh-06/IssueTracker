@@ -45,3 +45,19 @@ it('resolves a project beyond the shortcuts on a direct link and highlights it',
   expect(shortcuts.getByRole('link', { name: 'Direct project' })).toHaveAttribute('aria-current', 'page')
   expect(vi.mocked(listProjects).mock.calls.map(([limit, offset]) => [limit, offset])).toEqual([[21, 0], [21, 20]])
 })
+
+it('makes the account profile clickable from the header', () => {
+  vi.mocked(listProjects).mockResolvedValue([])
+  const router = createMemoryRouter([{
+    element: <WorkLayout />,
+    children: [{ path: '/issues', element: <ScopedPage /> }],
+  }], { initialEntries: ['/issues'] })
+
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  )
+
+  expect(screen.getByRole('link', { name: 'developer profile' })).toHaveAttribute('href', '/profile')
+})

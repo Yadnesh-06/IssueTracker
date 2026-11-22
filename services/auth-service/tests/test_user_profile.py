@@ -125,6 +125,21 @@ def test_update_own_display_name(client, db_session):
     assert event.payload["payload"]["status"] == "active"
 
 
+@pytest.mark.parametrize("display_name", [None, "", "   "])
+def test_display_name_can_be_cleared(client, db_session, display_name):
+    user = create_user(db_session)
+    authenticate_client(client, user)
+
+    response = client.patch(
+        "/api/users/me",
+        json={"display_name": display_name},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["display_name"] is None
+    assert db_session.get(User, user.id).display_name is None
+
+
 def test_update_without_authentication_returns_401(client):
     response = client.patch(
         "/api/users/me",
@@ -157,8 +172,6 @@ def test_update_rejects_username_and_email(client, db_session):
 @pytest.mark.parametrize(
     "display_name",
     [
-        "",
-        "   ",
         "a" * 101,
     ],
 )

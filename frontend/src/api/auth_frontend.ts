@@ -11,6 +11,9 @@ export interface User {
   display_name: string | null
   status: string
   created_at: string
+  bio?: string | null
+  job_title?: string | null
+  profile_picture_url?: string | null
 }
 
 export interface EmailVerificationStatus {

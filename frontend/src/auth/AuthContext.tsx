@@ -100,6 +100,10 @@ export function AuthProvider({
     }
   }, [clearSession])
 
+  const updateUser = useCallback((updatedUser: User) => {
+    setUser(updatedUser)
+  }, [])
+
   return (
     <AuthContext.Provider
       value={{
@@ -107,6 +111,7 @@ export function AuthProvider({
         isAuthenticated: user !== null,
         isLoading,
         login,
+        updateUser,
         logout,
       }}
     >

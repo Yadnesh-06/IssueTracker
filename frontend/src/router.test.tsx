@@ -15,6 +15,7 @@ afterEach(() => {
 
 it.each([
   '/projects',
+  '/profile',
   '/issues?project=project-id',
   '/backlog?project=project-id',
   '/board?project=project-id',
