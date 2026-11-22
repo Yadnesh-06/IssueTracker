@@ -160,7 +160,6 @@ function IssueDetail({ issue, listPath, projectPath }: {
     ...issue.subtasks.map((item) => item.assignee_id).filter((id): id is string => Boolean(id)),
   ])
   const [linkedIssueId, setLinkedIssueId] = useState('')
-  const [linkType, setLinkType] = useState<'blocks' | 'relates_to' | 'duplicates'>('relates_to')
   const [mutationError, setError] = useState('')
 
   const addLabel = (value: string) => {
@@ -242,7 +241,7 @@ function IssueDetail({ issue, listPath, projectPath }: {
     mutationFn: () => {
       if (!linkedIssueId) throw new Error('Select an issue to link.')
       if (linkedIssueId === issueId) throw new Error('An issue cannot link to itself.')
-      return createIssueLink(issueId, linkedIssueId, linkType)
+      return createIssueLink(issueId, linkedIssueId)
     },
     onSuccess: async () => {
       setLinkedIssueId('')
@@ -538,17 +537,6 @@ function IssueDetail({ issue, listPath, projectPath }: {
                       {item.key} — {item.title}
                     </option>
                   ))}
-              </select>
-
-              <label htmlFor="issue-link-type">Relationship</label>
-              <select
-                id="issue-link-type"
-                value={linkType}
-                onChange={(event) => setLinkType(event.target.value as typeof linkType)}
-              >
-                <option value="relates_to">Relates to</option>
-                <option value="blocks">Blocks</option>
-                <option value="duplicates">Duplicates</option>
               </select>
 
               <button type="submit" disabled={!linkedIssueId || linkMutation.isPending}>

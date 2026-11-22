@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { createIssue, deleteIssue, getIssue, getProjectIssues, listIssues, updateIssue } from '../../api/issues'
+import { createIssue, createIssueLink, deleteIssue, deleteIssueLink, getIssue, getProjectIssues, listIssues, updateIssue } from '../../api/issues'
 import { ApiError } from '../../api/ApiError'
 import { AuthContext, type AuthContextValue } from '../../auth/authContextValue'
 import { issueFixture } from './issueFixture'
@@ -151,6 +151,58 @@ it('loads and renders the issue details and linked subtasks', async () => {
   expect(screen.getByText('reporter-id')).toBeInTheDocument()
   expect(screen.getByRole('link', { name: 'TEAM-22 Check logs' })).toHaveAttribute('href', '/issues/child-id')
   expect(screen.getByRole('link', { name: 'Project TEAM' })).toHaveAttribute('href', '/issues?project=project-id')
+})
+
+it('adds a related issue, renders the link on either issue after reloading, and removes it', async () => {
+  const related = { ...issue, id: 'issue-2', key: 'DEMO-2', title: 'Follow-up issue' }
+  const linkTo = (target: IssueDetail) => ({
+    linked_issue_id: target.id,
+    linked_issue_key: target.key,
+    linked_issue_title: target.title,
+    link_type: 'relates_to' as const,
+  })
+  let linked = false
+  vi.mocked(getProjectIssues).mockResolvedValue([issue, related])
+  vi.mocked(getIssue).mockImplementation(async (id) => {
+    const [current, target] = id === issue.id ? [issue, related] : [related, issue]
+    return { ...current, issue_links: linked ? [linkTo(target)] : [] }
+  })
+  vi.mocked(createIssueLink).mockImplementationOnce(async () => {
+    linked = true
+    return { ...issue, issue_links: [linkTo(related)] }
+  })
+  vi.mocked(deleteIssueLink).mockImplementationOnce(async () => { linked = false })
+  vi.mocked(createIssueLink).mockClear()
+  vi.mocked(deleteIssue).mockClear()
+
+  const firstVisit = renderIssueDetails(issue.id)
+  const picker = await screen.findByLabelText('Select issue')
+  await within(picker).findByRole('option', { name: /Follow-up issue/ })
+  expect(within(picker).queryByRole('option', { name: /Estimate the work/ })).toBeNull()
+  expect(screen.queryByLabelText('Relationship')).toBeNull()
+  fireEvent.change(picker, { target: { value: related.id } })
+  fireEvent.click(screen.getByRole('button', { name: 'Add related issue' }))
+  expect(await screen.findByRole('link', { name: related.key })).toHaveAttribute('href', '/issues/issue-2')
+  expect(createIssueLink).toHaveBeenCalledExactlyOnceWith(issue.id, related.id)
+  expect(within(picker).queryByRole('option', { name: /Follow-up issue/ })).toBeNull()
+  firstVisit.unmount()
+
+  const refreshedVisit = renderIssueDetails(issue.id)
+  expect(await screen.findByRole('link', { name: related.key })).toBeInTheDocument()
+  refreshedVisit.unmount()
+
+  const reverseVisit = renderIssueDetails(related.id)
+  expect(await screen.findByRole('link', { name: issue.key })).toHaveAttribute('href', '/issues/issue-1')
+  fireEvent.click(screen.getByRole('button', { name: 'Remove link' }))
+  expect(await screen.findByText('No related issues.')).toBeInTheDocument()
+  expect(deleteIssueLink).toHaveBeenCalledWith(related.id, issue.id)
+  expect(deleteIssue).not.toHaveBeenCalled()
+  expect(screen.getByRole('heading', { name: related.title })).toBeInTheDocument()
+  reverseVisit.unmount()
+
+  renderIssueDetails(issue.id)
+  expect(await screen.findByRole('heading', { name: issue.title })).toBeInTheDocument()
+  expect(screen.getByText('No related issues.')).toBeInTheDocument()
 })
 
 it('renders the not-found state for a missing issue', async () => {

@@ -187,19 +187,18 @@ export interface IssueLink {
   linked_issue_id: string
   linked_issue_key: string
   linked_issue_title: string
-  link_type: string
+  link_type: 'relates_to'
 }
 
 export function createIssueLink(
   issueId: string,
   linkedIssueId: string,
-  linkType: 'blocks' | 'relates_to' | 'duplicates',
 ): Promise<IssueDetail> {
   return apiFetch<IssueDetail>(`/api/issues/${encodeURIComponent(issueId)}/links`, {
     method: 'POST',
     body: JSON.stringify({
       linked_issue_id: linkedIssueId,
-      link_type: linkType,
+      link_type: 'relates_to',
     }),
   })
 }
