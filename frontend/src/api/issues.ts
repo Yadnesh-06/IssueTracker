@@ -98,10 +98,11 @@ export function getIssue(id: string, signal?: AbortSignal) {
   return apiFetch<IssueDetail>(`/api/issues/${encodeURIComponent(id)}`, { signal })
 }
 
-export function updateIssue(id: string, data: IssuePatch) {
+export function updateIssue(id: string, data: IssuePatch, signal?: AbortSignal) {
   return apiFetch<IssueDetail>(`/api/issues/${encodeURIComponent(id)}`, {
     method: 'PATCH',
     body: JSON.stringify(data),
+    signal,
   })
 }
 
@@ -121,7 +122,7 @@ export function rankIssue(
 ): Promise<{ id: string; rank: string }> {
   return apiFetch<{ id: string; rank: string }>(
     `/api/issues/${encodeURIComponent(issueId)}/rank`,
-    { method: 'PATCH', body: JSON.stringify(neighbors) },
+    { method: 'PATCH', body: JSON.stringify(neighbors), signal: AbortSignal.timeout(15_000) },
   )
 }
 
@@ -129,7 +130,7 @@ export function updateIssueStatus(
   issueId: string,
   status: IssueStatus,
 ): Promise<{ id: string; status: IssueStatus }> {
-  return updateIssue(issueId, { status })
+  return updateIssue(issueId, { status }, AbortSignal.timeout(15_000))
 }
 
 export function updateIssueStoryPoints(issueId: string, storyPoints: number | null) {
@@ -148,12 +149,12 @@ export const getIssueDetails = getIssue
 export async function getProjectIssues({
   projectId,
   sprint,
-}: IssueFilter): Promise<IssueListItem[]> {
+}: IssueFilter, signal?: AbortSignal): Promise<IssueListItem[]> {
   const limit = 100
   const items: IssueListItem[] = []
 
   for (let offset = 0; ;) {
-    const page = await listIssues({ project: projectId, sprint, limit, offset, order: 'rank' })
+    const page = await listIssues({ project: projectId, sprint, limit, offset, order: 'rank' }, signal)
     items.push(...page.items)
     offset += page.items.length
     if (!page.items.length || offset >= page.total) return items

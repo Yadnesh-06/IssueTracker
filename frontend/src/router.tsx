@@ -3,7 +3,6 @@ import { createBrowserRouter, Link, Navigate, useSearchParams, type RouteObject 
 import { WorkLayout } from './components/WorkLayout'
 import { ProjectsPage } from './features/projects/ProjectsPage'
 import { IssueListPage } from './features/issues/IssueListPage'
-import { ProjectStatusBoard } from './features/planning/ProjectStatusBoard'
 import { BacklogPage } from './features/backlog/BacklogPage'
 import { BoardPage } from './features/board/BoardPage'
 import { IssueDetailPage } from './features/issues/IssueDetailPage'
@@ -30,20 +29,7 @@ function PlanningRoute({ view }: { view: 'backlog' | 'board' }) {
   )
 
   const projectPath = `/projects/${encodeURIComponent(projectId)}`
-  if (view === 'backlog') return <Navigate to={`${projectPath}/backlog`} replace />
-
-  return (
-    <>
-      <div className="work-heading">
-        <h1>{title}</h1>
-        <nav className="work-actions" aria-label="Project planning">
-          <Link className="work-secondary" to={`${projectPath}/backlog`}>Backlog</Link>
-          <Link className="work-secondary" to={`${projectPath}/board`}>Board by sprint</Link>
-        </nav>
-      </div>
-      <ProjectStatusBoard key={projectId} projectId={projectId} />
-    </>
-  )
+  return <Navigate to={`${projectPath}/${view}`} replace />
 }
 
 export const routes: RouteObject[] = [
