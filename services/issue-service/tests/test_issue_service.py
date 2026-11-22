@@ -592,3 +592,115 @@ def test_delete_issue_rolls_back_when_outbox_insert_fails(db_session):
     db_session.expire_all()
     assert db_session.get(Issue, issue.id) is not None
     assert db_session.query(OutboxEvent).filter_by(type="issue.deleted").count() == 0
+
+
+def test_create_issue_link_stores_sorted_uuids(db_session):
+    from app.models import IssueLink, IssueLinkType
+    from app.services.issue_service import create_issue_link
+
+    project = Project(
+        key="P" + "".join(chr(ord("A") + int(char, 16)) for char in uuid4().hex[:6]),
+        name="Issue Link Test",
+        issue_counter=2,
+    )
+    db_session.add(project)
+    db_session.flush()
+
+    first = Issue(
+        project_id=project.id,
+        number=1,
+        key=f"{project.key}-1",
+        type=IssueType.TASK,
+        title="First issue",
+        status=IssueStatus.TODO,
+        priority=IssuePriority.NONE,
+        reporter_id=uuid4(),
+        rank="a0",
+    )
+    second = Issue(
+        project_id=project.id,
+        number=2,
+        key=f"{project.key}-2",
+        type=IssueType.TASK,
+        title="Second issue",
+        status=IssueStatus.TODO,
+        priority=IssuePriority.NONE,
+        reporter_id=uuid4(),
+        rank="a1",
+    )
+    db_session.add_all([first, second])
+    db_session.flush()
+
+    create_issue_link(
+        db_session,
+        second.id,
+        first.id,
+        IssueLinkType.RELATES_TO,
+    )
+
+    link = db_session.query(IssueLink).one()
+
+    assert link.issue_id == min(first.id, second.id)
+    assert link.linked_issue_id == max(first.id, second.id)
+
+
+def test_create_issue_link_rejects_reverse_duplicate(db_session):
+    from app.models import IssueLinkType
+    from app.services.issue_service import (
+        DuplicateIssueLinkError,
+        create_issue_link,
+    )
+
+    project = Project(
+        key="P" + "".join(chr(ord("A") + int(char, 16)) for char in uuid4().hex[:6]),
+        name="Duplicate Link Test",
+        issue_counter=2,
+    )
+    db_session.add(project)
+    db_session.flush()
+
+    first = Issue(
+        project_id=project.id,
+        number=1,
+        key=f"{project.key}-1",
+        type=IssueType.TASK,
+        title="First issue",
+        status=IssueStatus.TODO,
+        priority=IssuePriority.NONE,
+        reporter_id=uuid4(),
+        rank="a0",
+    )
+    second = Issue(
+        project_id=project.id,
+        number=2,
+        key=f"{project.key}-2",
+        type=IssueType.TASK,
+        title="Second issue",
+        status=IssueStatus.TODO,
+        priority=IssuePriority.NONE,
+        reporter_id=uuid4(),
+        rank="a1",
+    )
+    db_session.add_all([first, second])
+    db_session.flush()
+
+    create_issue_link(
+        db_session,
+        first.id,
+        second.id,
+        IssueLinkType.RELATES_TO,
+    )
+
+    with pytest.raises(DuplicateIssueLinkError):
+        create_issue_link(
+            db_session,
+            second.id,
+            first.id,
+            IssueLinkType.RELATES_TO,
+        )
+
+
+def test_issue_link_type_only_supports_relates_to():
+    from app.models import IssueLinkType
+
+    assert list(IssueLinkType) == [IssueLinkType.RELATES_TO]

@@ -15,9 +15,7 @@ from app.database import Base
 
 
 class IssueLinkType(str, enum.Enum):
-    BLOCKS = "blocks"
     RELATES_TO = "relates_to"
-    DUPLICATES = "duplicates"
 
 
 class IssueLink(Base):

@@ -604,6 +604,8 @@ def create_issue_link(
         if issue.id == linked_issue.id or issue.project_id != linked_issue.project_id:
             raise InvalidIssueLinkError()
 
+        issue_id, linked_issue_id = sorted((issue_id, linked_issue_id))
+
         existing = db.scalar(
             select(IssueLink).where(
                 or_(
