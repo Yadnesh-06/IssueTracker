@@ -95,6 +95,40 @@ describe('IssueDetailPage story points', () => {
     })
   })
 
+  it('allows equal dates including leap day', async () => {
+    renderIssueDetails()
+
+    fireEvent.change(await screen.findByLabelText('Start date'), { target: { value: '2024-02-29' } })
+    fireEvent.change(screen.getByLabelText('Due date'), { target: { value: '2024-02-29' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save dates' }))
+
+    await waitFor(() => {
+      expect(updateIssueDates).toHaveBeenCalledWith('issue-1', {
+        start_date: '2024-02-29',
+        due_date: '2024-02-29',
+      })
+    })
+  })
+
+  it('clears one date without clearing the other', async () => {
+    vi.mocked(getIssueDetails).mockResolvedValue({
+      ...issue,
+      start_date: '2026-03-01',
+      due_date: '2026-03-14',
+    })
+    renderIssueDetails()
+
+    fireEvent.change(await screen.findByLabelText('Start date'), { target: { value: '' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save dates' }))
+
+    await waitFor(() => {
+      expect(updateIssueDates).toHaveBeenCalledWith('issue-1', {
+        start_date: null,
+        due_date: '2026-03-14',
+      })
+    })
+  })
+
   it('rejects a start date after the due date before saving', async () => {
     renderIssueDetails()
 
