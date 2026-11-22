@@ -1,25 +1,40 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
   createIssueComment,
   deleteIssueComment,
   getIssueActivity,
+  getIssueParticipants,
   updateIssueComment,
   type ActivityEntry,
 } from '../../api/activity'
+import { getUsersByIds, type UserSummary } from '../../api/users'
 import { ActivityTimeline } from './ActivityTimeline'
 
 vi.mock('../../api/activity', () => ({
   createIssueComment: vi.fn(),
   deleteIssueComment: vi.fn(),
   getIssueActivity: vi.fn(),
+  getIssueParticipants: vi.fn(),
   updateIssueComment: vi.fn(),
 }))
 
+vi.mock('../../api/users', () => ({ getUsersByIds: vi.fn() }))
+
+const { currentUser } = vi.hoisted(() => ({
+  currentUser: {
+    id: 'user-a',
+    display_name: 'Ada Lovelace',
+    username: 'ada',
+    status: 'active',
+    profile_picture_url: null as string | null,
+  },
+}))
+
 vi.mock('../../auth/useAuth', () => ({
-  useAuth: () => ({ user: { id: 'user-a' } }),
+  useAuth: () => ({ user: currentUser }),
 }))
 
 const historyEntry: ActivityEntry = {
@@ -51,6 +66,19 @@ const otherComment: ActivityEntry = {
   body: 'A teammate comment',
 }
 
+const worklogEntry: ActivityEntry = {
+  ...historyEntry,
+  id: 'worklog-1',
+  type: 'worklog',
+  data: { minutes: 15 },
+}
+
+const users: UserSummary[] = [
+  { id: 'user-a', display_name: 'Ada Lovelace', username: 'ada' },
+  { id: 'user-b', username: 'grace' },
+  { id: 'user-c', username: 'alan' },
+]
+
 function renderTimeline() {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
@@ -66,11 +94,16 @@ describe('ActivityTimeline', () => {
   afterEach(() => cleanup())
 
   beforeEach(() => {
-    vi.clearAllMocks()
+    vi.resetAllMocks()
+    currentUser.profile_picture_url = null
     vi.mocked(getIssueActivity).mockResolvedValue({
-      items: [historyEntry, ownComment, otherComment],
+      items: [historyEntry, ownComment, otherComment, worklogEntry],
       next_cursor: null,
     })
+    vi.mocked(getIssueParticipants).mockResolvedValue({ participants: ['user-a', 'user-c'] })
+    vi.mocked(getUsersByIds).mockImplementation(async (ids) =>
+      users.filter((user) => ids.includes(user.id)),
+    )
     vi.mocked(createIssueComment).mockResolvedValue(ownComment)
     vi.mocked(updateIssueComment).mockResolvedValue({ ...ownComment, body: 'Updated' })
     vi.mocked(deleteIssueComment).mockResolvedValue(undefined)
@@ -82,8 +115,65 @@ describe('ActivityTimeline', () => {
     expect(await screen.findByText('changed status from To Do to In Progress')).toBeInTheDocument()
     expect(screen.getByText('Looks good', { selector: 'strong' })).toBeInTheDocument()
     expect(screen.getByText('A teammate comment')).toBeInTheDocument()
-    expect(screen.getAllByRole('button', { name: 'Edit' })).toHaveLength(1)
-    expect(screen.getAllByRole('button', { name: 'Delete' })).toHaveLength(1)
+    const [history, owner, other, worklog] = screen.getAllByRole('article').map((entry) => within(entry))
+    expect(await history.findByText('grace')).toBeInTheDocument()
+    expect(history.getByText('G')).toHaveAttribute('aria-hidden', 'true')
+    expect(owner.getByText('Ada Lovelace')).toBeInTheDocument()
+    expect(owner.getByText('AL')).toBeInTheDocument()
+    expect(owner.getByRole('button', { name: 'Edit' })).toBeInTheDocument()
+    expect(owner.getByRole('button', { name: 'Delete' })).toBeInTheDocument()
+    expect(other.getByText('grace')).toBeInTheDocument()
+    expect(other.queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument()
+    expect(other.queryByRole('button', { name: 'Delete' })).not.toBeInTheDocument()
+    expect(worklog.getByText('grace')).toBeInTheDocument()
+    expect(worklog.getByText('logged 15 minutes')).toBeInTheDocument()
+
+    const participants = within(screen.getByRole('region', { name: 'Issue participants' }))
+    expect(participants.getByText('Ada Lovelace')).toBeInTheDocument()
+    expect(participants.getByText('alan')).toBeInTheDocument()
+    expect(participants.queryByText('grace')).not.toBeInTheDocument()
+    expect(getUsersByIds).toHaveBeenCalledExactlyOnceWith(['user-a', 'user-b', 'user-c'])
+  })
+
+  it('uses the current user avatar when available and falls back to initials on error', async () => {
+    currentUser.profile_picture_url = '/profile/ada.png'
+    renderTimeline()
+    const owner = within((await screen.findAllByRole('article'))[1])
+    const avatar = owner.getByAltText('')
+    expect(avatar).toHaveAttribute('src', '/profile/ada.png')
+    fireEvent.error(avatar)
+    expect(owner.getByText('AL')).toBeInTheDocument()
+  })
+
+  it('preserves masked labels and keeps entries for missing users visible', async () => {
+    vi.mocked(getIssueActivity).mockResolvedValue({
+      items: [
+        { ...otherComment, actor_id: 'deleted-user' },
+        { ...historyEntry, actor_id: 'disabled-user' },
+        { ...worklogEntry, actor_id: 'missing-user' },
+      ],
+      next_cursor: null,
+    })
+    vi.mocked(getIssueParticipants).mockResolvedValue({ participants: ['missing-user'] })
+    vi.mocked(getUsersByIds).mockResolvedValue([
+      { id: 'deleted-user', display_name: 'Deleted/Disabled user' },
+      { id: 'disabled-user', display_name: 'Deleted/Disabled user' },
+    ])
+    renderTimeline()
+    expect(await screen.findAllByText('Deleted/Disabled user')).toHaveLength(2)
+    expect(screen.getAllByText('Unavailable user')).toHaveLength(2)
+    expect(screen.getByText('A teammate comment')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument()
+  })
+
+  it('keeps activity and participant chips available when identity lookup fails', async () => {
+    vi.mocked(getUsersByIds).mockRejectedValue(new Error('Lookup failed'))
+    renderTimeline()
+    const participants = within(screen.getByRole('region', { name: 'Issue participants' }))
+    expect(await participants.findByText('Unavailable user')).toBeInTheDocument()
+    expect(participants.getByText('Ada Lovelace')).toBeInTheDocument()
+    expect(screen.getByText('changed status from To Do to In Progress')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Edit' })).toBeInTheDocument()
   })
 
   it('shows previous and new values for issue date changes', async () => {
@@ -114,6 +204,22 @@ describe('ActivityTimeline', () => {
     await waitFor(() => expect(updateIssueComment).toHaveBeenCalledWith('comment-own', 'Edited comment'))
   })
 
+  it('resolves a new comment author when the participant list still has its previous IDs', async () => {
+    vi.mocked(getIssueParticipants).mockResolvedValue({ participants: ['user-c'] })
+    vi.mocked(getIssueActivity)
+      .mockResolvedValueOnce({ items: [historyEntry], next_cursor: null })
+      .mockResolvedValue({ items: [historyEntry, ownComment], next_cursor: null })
+    renderTimeline()
+    expect(await screen.findByText('grace')).toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('Add a comment'), { target: { value: '**Looks good**' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Comment' }))
+    await screen.findByText('Looks good', { selector: 'strong' })
+    const comment = within(screen.getAllByRole('article')[1])
+    expect(comment.getByText('Ada Lovelace')).toBeInTheDocument()
+    await waitFor(() => expect(getUsersByIds).toHaveBeenLastCalledWith(['user-a', 'user-b', 'user-c']))
+    expect(getUsersByIds).toHaveBeenCalledTimes(2)
+  })
+
   it('deletes an authored comment', async () => {
     vi.mocked(getIssueActivity)
       .mockResolvedValueOnce({ items: [ownComment], next_cursor: 'next-page' })
@@ -135,5 +241,26 @@ describe('ActivityTimeline', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Load older activity' }))
     await waitFor(() => expect(getIssueActivity).toHaveBeenCalledWith('issue-1', 'next-page'))
     expect(await screen.findByText('changed status from To Do to In Progress')).toBeInTheDocument()
+  })
+
+  it('keeps newer batch results when an earlier lookup resolves after pagination', async () => {
+    let resolveInitial!: (users: UserSummary[]) => void
+    vi.mocked(getUsersByIds).mockImplementationOnce(() => new Promise((resolve) => {
+      resolveInitial = resolve
+    }))
+    vi.mocked(getIssueActivity)
+      .mockResolvedValueOnce({ items: [ownComment], next_cursor: 'next-page' })
+      .mockResolvedValueOnce({ items: [historyEntry], next_cursor: null })
+    renderTimeline()
+    await waitFor(() => expect(getUsersByIds).toHaveBeenCalledExactlyOnceWith(['user-a', 'user-c']))
+    fireEvent.click(screen.getByRole('button', { name: 'Load older activity' }))
+    expect(await screen.findByText('grace')).toBeInTheDocument()
+    await act(async () => {
+      resolveInitial([{ id: 'user-a', display_name: 'Outdated name' }])
+    })
+    expect(screen.queryByText('Outdated name')).not.toBeInTheDocument()
+    expect(screen.getAllByText('Ada Lovelace')).toHaveLength(2)
+    expect(getUsersByIds).toHaveBeenCalledTimes(2)
+    expect(getUsersByIds).toHaveBeenLastCalledWith(['user-a', 'user-b', 'user-c'])
   })
 })

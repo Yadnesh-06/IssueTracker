@@ -42,17 +42,32 @@ function historyText(entry: ActivityEntry): string {
   return type.replaceAll('_', ' ')
 }
 
+function identityLabel(identity?: UserSummary): string {
+  return identity?.display_name?.trim() || identity?.username?.trim() || 'Unavailable user'
+}
+
 function ActivityItem({
   entry,
+  identity,
+  avatarUrl,
   currentUserId,
   onEdit,
   onDelete,
 }: {
   entry: ActivityEntry
+  identity?: UserSummary
+  avatarUrl?: string | null
   currentUserId?: string
   onEdit: (entry: ActivityEntry) => void
   onDelete: (entry: ActivityEntry) => void
 }) {
+  const [failedAvatarUrl, setFailedAvatarUrl] = useState<string>()
+  const authorName = identityLabel(identity)
+  const initials = identity?.username && authorName
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((part) => part.slice(0, 1).toUpperCase())
+    .join('')
   const isComment = entry.type === 'comment'
   const isOwner = isComment && entry.actor_id === currentUserId
   const timestamp = entry.type === 'worklog' && typeof entry.data.started_at === 'string'
@@ -62,11 +77,15 @@ function ActivityItem({
 
   return (
     <article className={`timeline-entry${isComment ? ' timeline-entry-comment' : ''}`}>
-      <div className="timeline-entry-marker" aria-hidden="true">{isComment ? 'C' : '•'}</div>
+      <div className="timeline-entry-marker" aria-hidden="true">
+        {avatarUrl && avatarUrl !== failedAvatarUrl
+          ? <img src={avatarUrl} alt="" onError={() => setFailedAvatarUrl(avatarUrl)} />
+          : initials || '?'}
+      </div>
       <div className="timeline-entry-content">
         <div className="timeline-entry-heading">
           <p>
-            <strong>{entry.actor_id === currentUserId ? 'You' : 'A teammate'}</strong>{' '}
+            <strong>{authorName}</strong>{' '}
             {isComment ? 'commented' : historyText(entry)}
           </p>
           <time dateTime={timestamp}>{date.toLocaleString()}</time>
@@ -105,11 +124,22 @@ export function ActivityTimeline({ issueId }: { issueId: string }) {
   })
   const participantsQuery = useQuery({
     queryKey: ['issueParticipants', issueId],
-    queryFn: async () => {
-      const { participants } = await getIssueParticipants(issueId)
-      return participants.length ? getUsersByIds(participants) : []
-    },
+    queryFn: () => getIssueParticipants(issueId),
   })
+  const entries = activityQuery.data?.pages.flatMap((page) => page.items) ?? []
+  const participantIds = participantsQuery.data?.participants ?? []
+  const identityIds = [...new Set([...participantIds, ...entries.map((entry) => entry.actor_id)])].sort()
+  const identitiesQuery = useQuery({
+    queryKey: ['issueActivityIdentities', issueId, identityIds],
+    queryFn: () => getUsersByIds(identityIds),
+    enabled: !activityQuery.isPending && !participantsQuery.isPending && identityIds.length > 0,
+    staleTime: 5 * 60_000,
+    retry: false,
+  })
+  const identities = new Map(identitiesQuery.data?.map((identity) => [identity.id, identity]))
+  if (user?.status === 'active' && identityIds.includes(user.id) && !identities.has(user.id)) {
+    identities.set(user.id, user)
+  }
   const [body, setBody] = useState('')
   const [editingComment, setEditingComment] = useState<string | null>(null)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
@@ -122,10 +152,13 @@ export function ActivityTimeline({ issueId }: { issueId: string }) {
   })
   const commentInput = useRef<HTMLTextAreaElement>(null)
   const mentionQuery = useUsers(mentionSearch?.query ?? '')
-  const refreshActivity = () => queryClient.invalidateQueries({
-    queryKey: issueActivityQueryKey(issueId),
-    refetchType: 'all',
-  })
+  const refreshActivity = () => Promise.all([
+    queryClient.invalidateQueries({
+      queryKey: issueActivityQueryKey(issueId),
+      refetchType: 'all',
+    }),
+    queryClient.invalidateQueries({ queryKey: ['issueParticipants', issueId] }),
+  ])
   const createMutation = useMutation({
     mutationFn: (comment: string) => createIssueComment(issueId, comment),
     onSuccess: async () => {
@@ -167,7 +200,6 @@ export function ActivityTimeline({ issueId }: { issueId: string }) {
     onError: () => setErrorMessage('Your worklog could not be saved. Please try again.'),
   })
 
-  const entries = activityQuery.data?.pages.flatMap((page) => page.items) ?? []
   const isSaving = createMutation.isPending || updateMutation.isPending
 
   function submitComment(event: FormEvent<HTMLFormElement>) {
@@ -222,13 +254,14 @@ export function ActivityTimeline({ issueId }: { issueId: string }) {
 
       <section className="timeline-participants" aria-label="Issue participants">
         <h3>Participants</h3>
-        {participantsQuery.isPending ? <span className="workspace-muted">Loading…</span>
+        {participantsQuery.isPending || (identitiesQuery.isPending && identitiesQuery.isFetching)
+          ? <span className="workspace-muted">Loading…</span>
           : participantsQuery.isError ? <span className="workspace-muted">Unable to load participants</span>
-            : participantsQuery.data?.length ? (
+            : participantIds.length ? (
               <div className="participant-list">
-                {participantsQuery.data.map((participant: UserSummary) => (
-                  <span className="participant-chip" key={participant.id} title={participant.id}>
-                    {participant.display_name || participant.username || 'Inactive user'}
+                {participantIds.map((id) => (
+                  <span className="participant-chip" key={id}>
+                    {identityLabel(identities.get(id))}
                   </span>
                 ))}
               </div>
@@ -316,6 +349,9 @@ export function ActivityTimeline({ issueId }: { issueId: string }) {
             <ActivityItem
               key={entry.id}
               entry={entry}
+              identity={identities.get(entry.actor_id)}
+              avatarUrl={entry.actor_id === user?.id && identities.get(entry.actor_id)?.username
+                ? user.profile_picture_url : undefined}
               currentUserId={user?.id}
               onEdit={editComment}
               onDelete={(item) => deleteMutation.mutate(item.id)}

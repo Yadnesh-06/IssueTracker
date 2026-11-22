@@ -9,6 +9,7 @@ export interface User {
   username: string
   email: string | null
   display_name: string | null
+  profile_picture_url?: string | null
   status: string
   created_at: string
 }

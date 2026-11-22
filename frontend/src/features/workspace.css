@@ -815,6 +815,13 @@ body {
   color: #5965d8;
 }
 
+.timeline-entry-marker img {
+  width: 25px;
+  height: 25px;
+  border-radius: 50%;
+  object-fit: cover;
+}
+
 .timeline-entry-content {
   min-width: 0;
 }
