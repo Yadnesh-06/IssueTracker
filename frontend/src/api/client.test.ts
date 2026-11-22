@@ -119,4 +119,22 @@ describe('API client token refresh', () => {
     expect(mockClearAccessToken).toHaveBeenCalledOnce()
     expect(onSessionExpired).toHaveBeenCalledOnce()
   })
+
+  it('leaves multipart content type to the browser for file uploads', async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
+      Response.json({ ok: true }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+    const body = new FormData()
+    body.append('file', new File(['image'], 'avatar.png', { type: 'image/png' }))
+
+    await apiFetch('/api/users/me/profile-picture', {
+      method: 'PUT',
+      body,
+    })
+
+    const requestHeaders = new Headers(fetchMock.mock.calls[0][1]?.headers)
+    expect(requestHeaders.has('Content-Type')).toBe(false)
+    expect(fetchMock.mock.calls[0][1]?.body).toBe(body)
+  })
 })

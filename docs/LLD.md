@@ -981,10 +981,12 @@ The internal HTTP clients use httpx with `timeout=2.0` and no automatic retries 
 
 ### 11.1 Environment variables
 
-| Variable | Services | Example (local) | Notes |
+| Variable | Services | Example | Notes |
 |---|---|---|---|
 | `SERVICE_NAME` | all | `issue` | added to every log line |
-| `DATABASE_URL` | all | `postgresql+psycopg://issue_user:***@postgres:5432/issue_db` | each service has its own user |
+| `AUTH_DB_HOST` | all | AWS RDS endpoint | shared RDS instance hosting the four service databases |
+| `AUTH_DB_PORT` | all | `5432` | PostgreSQL TLS is required |
+| `DATABASE_URL` | all | `postgresql+psycopg://issue_user:***@<rds-endpoint>:5432/issue_db?sslmode=require` | each service has its own database and user |
 | `RABBITMQ_URL` | all workers, Activity API | `amqp://tracker:***@rabbitmq:5672/` | |
 | `JWT_PUBLIC_KEY` | all | PEM | verification |
 | `JWT_PRIVATE_KEY` | Auth | PEM | signing; Auth only |

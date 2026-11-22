@@ -5,6 +5,7 @@ import { ApiError } from '../../api/ApiError'
 import { createProject, type Project } from '../../api/projects'
 import { ProjectMark } from '../../components/ProjectMark'
 import { WorkError } from '../../components/WorkError'
+import { useAuth } from '../../auth/useAuth'
 import { projectPageQuery, projectPageSize } from './projectQueries'
 
 function projectPath(id: string) {
@@ -104,6 +105,7 @@ function CreateProjectDialog({ close, onCreated }: { close: () => void; onCreate
 }
 
 export function ProjectsPage() {
+  const { user } = useAuth()
   const queryClient = useQueryClient()
   const [offset, setOffset] = useState(0)
   const [creating, setCreating] = useState(false)
@@ -111,6 +113,7 @@ export function ProjectsPage() {
   const createButton = useRef<HTMLButtonElement>(null)
   const dialogTrigger = useRef<HTMLButtonElement>(null)
   const { data, isPending, error, refetch } = useQuery(projectPageQuery(offset))
+  const welcomeName = user?.display_name?.trim() || user?.username || 'there'
 
   function openDialog(event: MouseEvent<HTMLButtonElement>) {
     dialogTrigger.current = event.currentTarget
@@ -131,6 +134,10 @@ export function ProjectsPage() {
 
   return (
     <>
+      <section className="work-welcome" aria-label="Welcome">
+        <h1>Welcome, {welcomeName}</h1>
+        <p>Pick up where you left off and keep your projects moving.</p>
+      </section>
       <nav aria-label="Breadcrumb" className="work-breadcrumb"><span>Workspace</span><span aria-hidden="true">/</span><span aria-current="page">Projects</span></nav>
       <div className="work-heading">
         <div>

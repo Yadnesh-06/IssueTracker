@@ -7,6 +7,8 @@ import { createProject, listProjects } from '../../api/projects'
 import { ProjectsPage } from './ProjectsPage'
 
 vi.mock('../../api/projects', () => ({ createProject: vi.fn(), listProjects: vi.fn() }))
+const auth = vi.hoisted(() => ({ user: { username: 'developer', display_name: 'Dev User' } }))
+vi.mock('../../auth/useAuth', () => ({ useAuth: () => auth }))
 
 const project = {
   id: 'project-id', key: 'TEAM', name: 'Team', issue_counter: 0,
@@ -72,6 +74,18 @@ it('shows a loading failure and can retry to an empty result', async () => {
   expect(await screen.findByRole('alert')).toHaveTextContent('Unable to load projects.')
   fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
   expect(await screen.findByText('No projects found.')).toBeInTheDocument()
+})
+
+it('welcomes the signed-in user by display name and falls back to username', async () => {
+  vi.mocked(listProjects).mockResolvedValue([])
+  renderProjects()
+  expect(await screen.findByRole('heading', { name: 'Welcome, Dev User' })).toBeInTheDocument()
+
+  cleanup()
+  auth.user.display_name = '  '
+  auth.user.username = 'developer_1'
+  renderProjects()
+  expect(await screen.findByRole('heading', { name: 'Welcome, developer_1' })).toBeInTheDocument()
 })
 
 

@@ -58,7 +58,6 @@ class UserProfileResponse(UserResponse):
 class UserProfileUpdateRequest(BaseModel):
     display_name: str | None = Field(
         default=None,
-        min_length=1,
         max_length=100,
     )
     bio: str | None = Field(
@@ -76,14 +75,11 @@ class UserProfileUpdateRequest(BaseModel):
     @classmethod
     def normalize_display_name(cls, value: str | None) -> str | None:
         if value is None:
-            raise ValueError("Display name cannot be null")
+            return None
 
         value = value.strip()
 
-        if not value:
-            raise ValueError("Display name cannot be empty")
-
-        return value
+        return value or None
 
     @field_validator("bio", "job_title")
     @classmethod

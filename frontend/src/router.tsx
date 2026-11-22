@@ -15,6 +15,7 @@ import { LoginPage } from './features/auth/LoginPage'
 import { RegisterPage } from './features/auth/RegisterPage'
 import { ForgotPasswordPage } from './features/auth/ForgotPasswordPage'
 import { ResetPasswordPage } from './features/auth/ResetPasswordPage'
+import { ProfilePage } from './features/profile/ProfilePage'
 
 // oxlint-disable-next-line react/only-export-components -- Route elements live with the route table.
 function PlanningRoute({ view }: { view: 'backlog' | 'board' }) {
@@ -55,6 +56,7 @@ export const routes: RouteObject[] = [
       {
         element: <WorkLayout />,
         children: [
+          { path: '/profile', element: <ProfilePage /> },
           { path: '/projects', element: <ProjectsPage /> },
           { path: '/issues', element: <IssueListPage /> },
           { path: '/backlog', element: <PlanningRoute view="backlog" /> },

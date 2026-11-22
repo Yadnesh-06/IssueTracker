@@ -1,4 +1,40 @@
 import { apiFetch } from './client'
+import type { User } from './auth_frontend'
+
+export type UserProfile = User & {
+  bio: string | null
+  job_title: string | null
+  profile_picture_url: string | null
+}
+
+export interface UserProfileUpdate {
+  display_name: string | null
+  bio: string | null
+  job_title: string | null
+}
+
+export function updateUserProfile(data: UserProfileUpdate): Promise<UserProfile> {
+  return apiFetch<UserProfile>('/api/users/me', {
+    method: 'PATCH',
+    body: JSON.stringify(data),
+  })
+}
+
+export function uploadProfilePicture(file: File): Promise<UserProfile> {
+  const body = new FormData()
+  body.append('file', file)
+
+  return apiFetch<UserProfile>('/api/users/me/profile-picture', {
+    method: 'PUT',
+    body,
+  })
+}
+
+export function deleteProfilePicture(): Promise<UserProfile> {
+  return apiFetch<UserProfile>('/api/users/me/profile-picture', {
+    method: 'DELETE',
+  })
+}
 
 export interface UserSummary {
   id: string
