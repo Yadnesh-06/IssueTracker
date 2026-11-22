@@ -8,6 +8,7 @@ import { ResetPasswordPage } from './features/auth/ResetPasswordPage'
 import { BacklogPage } from './features/backlog/BacklogPage'
 import { BoardPage } from './features/board/BoardPage'
 import { ProjectsPage } from './features/projects/ProjectsPage'
+import { IssueDetailPage } from './features/issues/IssueDetailPage'
 
 export const router = createBrowserRouter([
   {
@@ -36,6 +37,10 @@ export const router = createBrowserRouter([
       {
         path: '/projects/:projectId/board',
         element: <BoardPage />,
+      },
+      {
+        path: '/issues/:issueId',
+        element: <IssueDetailPage />,
       },
     ],
   },
