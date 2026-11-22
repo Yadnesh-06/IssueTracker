@@ -2,24 +2,25 @@ import os
 import subprocess
 import sys
 import uuid
+from pathlib import Path
 from unittest.mock import patch
 
 import pika
 import pytest
-from app.core.config import get_settings
+from app.database import engine as auth_engine
 from app.models.outbox import OutboxEvent
 from app.models.user import User
 from app.schemas.user import UserRegisterRequest
 from app.services.user_service import register_user
 from app.worker import publish_pending_event
+from common.tests.backend_support import verify_test_database
 from sqlalchemy import create_engine, delete, select, text
-from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session, sessionmaker
 
 
 def test_auth_registration_reaches_notification():
     rabbitmq_url = os.getenv("US053_RABBITMQ_URL")
-    notify_url = os.getenv("US053_NOTIFY_DATABASE_URL")
+    notify_url = os.getenv("TEST_NOTIFICATION_DATABASE_URL")
 
     if not rabbitmq_url or not notify_url:
         pytest.skip("US-053 integration environment not configured")
@@ -33,19 +34,7 @@ def test_auth_registration_reaches_notification():
     ):
         pytest.fail("RabbitMQ must use isolated test virtual host")
 
-    auth_url = make_url(
-        get_settings().DATABASE_URL
-    ).set(database="auth_test_db")
-
-    notify_db_url = make_url(notify_url)
-
-    if (
-        auth_url.database != "auth_test_db"
-        or notify_db_url.database != "notify_test_db"
-    ):
-        pytest.fail("Integration test must use test databases")
-
-    auth_engine = create_engine(auth_url, pool_pre_ping=True)
+    notify_db_url = verify_test_database("TEST_NOTIFICATION_DATABASE_URL", "notify_us044_test")
     notify_engine = create_engine(
         notify_db_url,
         pool_pre_ping=True,
@@ -65,7 +54,7 @@ def test_auth_registration_reaches_notification():
         with notify_engine.connect() as db:
             assert db.scalar(
                 text("SELECT current_database()")
-            ) == "notify_test_db"
+            ) == "notify_us044_test"
 
         connection = pika.BlockingConnection(parameters)
         channel = connection.channel()
@@ -177,17 +166,11 @@ finally:
         child_env["DATABASE_URL"] = notify_url
         child_env["US053_E2E_QUEUE"] = queue_name
         child_env["US053_EVENT_ID"] = str(event_id)
-        child_env["PYTHONPATH"] = os.pathsep.join(
-            [
-                os.path.abspath("shared"),
-                os.path.abspath(
-                    "services/notification-service"
-                ),
-            ]
-        )
+        notification_service = Path(__file__).resolve().parents[2] / "notification-service"
 
         result = subprocess.run(
             [sys.executable, "-c", consumer_code],
+            cwd=notification_service,
             env=child_env,
             capture_output=True,
             text=True,
@@ -229,37 +212,26 @@ finally:
             assert stored_event.payload == original_envelope
 
     finally:
-        if connection is not None:
+        try:
+            if connection is not None and connection.is_open:
+                try:
+                    connection.channel().queue_delete(queue=queue_name)
+                finally:
+                    connection.close()
+        finally:
             try:
-                if connection.is_open:
-                    connection.channel().queue_delete(
-                        queue=queue_name
-                    )
-                    connection.close()
+                if user_id is not None:
+                    with auth_engine.begin() as db:
+                        if event_id is not None:
+                            db.execute(delete(OutboxEvent).where(OutboxEvent.event_id == event_id))
+                        db.execute(delete(User).where(User.id == user_id))
             finally:
-                if connection.is_open:
-                    connection.close()
-
-        if user_id is not None:
-            with notify_engine.begin() as db:
-                db.execute(
-                    text(
-                        "DELETE FROM recipients WHERE user_id = :id"
-                    ),
-                    {"id": user_id},
-                )
-
-            with auth_engine.begin() as db:
-                if event_id is not None:
-                    db.execute(
-                        delete(OutboxEvent).where(
-                            OutboxEvent.event_id == event_id
-                        )
-                    )
-
-                db.execute(
-                    delete(User).where(User.id == user_id)
-                )
-
-        auth_engine.dispose()
-        notify_engine.dispose()
+                try:
+                    if user_id is not None:
+                        with notify_engine.begin() as db:
+                            db.execute(
+                                text("DELETE FROM recipients WHERE user_id = :id"),
+                                {"id": user_id},
+                            )
+                finally:
+                    notify_engine.dispose()

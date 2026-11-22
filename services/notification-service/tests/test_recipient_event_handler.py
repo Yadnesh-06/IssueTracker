@@ -1,4 +1,3 @@
-import os
 from datetime import timedelta
 from uuid import uuid4
 
@@ -7,31 +6,23 @@ from app.models.recipient import Recipient
 from app.repositories.recipient_repository import get_recipient
 from app.services.recipient_event_handler import handle_recipient_event
 from common.events import build_event
-from sqlalchemy import create_engine, delete
+from sqlalchemy import delete
 from sqlalchemy.orm import Session
 
 
 @pytest.fixture
-def recipient_context():
-    database_url = os.environ.get("DATABASE_URL")
-
-    if not database_url:
-        pytest.skip("DATABASE_URL is not configured")
-
-    engine = create_engine(database_url)
+def recipient_context(test_engine):
     user_id = uuid4()
 
     try:
-        with Session(engine) as session:
+        with Session(test_engine) as session:
             yield session, user_id
     finally:
-        with Session(engine) as cleanup:
+        with Session(test_engine) as cleanup:
             cleanup.execute(
                 delete(Recipient).where(Recipient.user_id == user_id)
             )
             cleanup.commit()
-
-        engine.dispose()
 
 
 def process_event(session, event):

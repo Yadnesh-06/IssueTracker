@@ -1,8 +1,12 @@
 import pytest
-from app.database import engine, get_db
-from app.main import app
+from common.tests.backend_support import configure_database
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import sessionmaker
+
+configure_database("TEST_ISSUE_DATABASE_URL", "issue_test_db")
+
+from app.database import engine, get_db
+from app.main import app
 
 
 @pytest.fixture

@@ -1,4 +1,3 @@
-import os
 from uuid import uuid4
 
 import pytest
@@ -6,29 +5,21 @@ from app.models.watcher import Watcher
 from app.repositories.watcher_repository import get_watchers
 from app.services.watcher_event_handler import handle_watcher_event
 from common.events import build_event
-from sqlalchemy import create_engine, delete
+from sqlalchemy import delete
 from sqlalchemy.orm import Session
 
 
 @pytest.fixture
-def watcher_context():
-    database_url = os.environ.get("DATABASE_URL")
-
-    if not database_url:
-        pytest.skip("DATABASE_URL is not configured")
-
-    engine = create_engine(database_url)
+def watcher_context(test_engine):
     issue_id = uuid4()
 
     try:
-        with Session(engine) as session:
+        with Session(test_engine) as session:
             yield session, issue_id
     finally:
-        with Session(engine) as cleanup_session:
+        with Session(test_engine) as cleanup_session:
             cleanup_session.execute(delete(Watcher).where(Watcher.issue_id == issue_id))
             cleanup_session.commit()
-
-        engine.dispose()
 
 
 def process_event(session, event):

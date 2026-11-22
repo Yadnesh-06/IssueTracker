@@ -12,41 +12,14 @@ from uuid import uuid4
 import pika
 import pytest
 from app import worker
-from app.database import Base
 from app.models import Notification, ProcessedEvent, Recipient, Watcher
 from app.repositories.processed_event_repository import claim_event
 from app.services.notification_recipient_service import (
     select_notification_recipients,
 )
 from common.events import EventEnvelope, build_event
-from sqlalchemy import create_engine, delete, select
-from sqlalchemy.engine import make_url
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
-
-
-@pytest.fixture(scope="module")
-def test_engine():
-    database_url = os.getenv("TEST_NOTIFICATION_DATABASE_URL")
-
-    if not database_url:
-        pytest.skip("TEST_NOTIFICATION_DATABASE_URL is not configured")
-
-    url = make_url(database_url)
-
-    if url.get_backend_name() != "postgresql":
-        pytest.fail("These tests require PostgreSQL")
-
-    if url.database != "notify_us044_test":
-        pytest.fail("Refusing to use a non-test database")
-
-    engine = create_engine(database_url)
-
-    # Create tables in the isolated test database.
-    Base.metadata.create_all(engine)
-
-    yield engine
-
-    engine.dispose()
 
 
 @pytest.fixture
@@ -396,60 +369,70 @@ def test_activity_comment_publish_and_broker_redelivery(test_engine, monkeypatch
         pytest.fail("Use an isolated RabbitMQ broker on a random loopback port")
 
     issue_id, comment_id, author_id, watcher_id = (uuid4() for _ in range(4))
-    with Session(test_engine) as setup, setup.begin():
-        setup.add(Recipient(user_id=watcher_id, status="active"))
-        setup.add(Watcher(issue_id=issue_id, user_id=watcher_id))
+    event_id = None
+    try:
+        with Session(test_engine) as setup, setup.begin():
+            setup.add(Recipient(user_id=watcher_id, status="active"))
+            setup.add(Watcher(issue_id=issue_id, user_id=watcher_id))
 
-    monkeypatch.setattr(worker, "engine", test_engine)
-    activity_service = Path(__file__).resolve().parents[2] / "activity-service"
-    with pika.BlockingConnection(parameters) as connection:
-        channel = connection.channel()
-        channel.exchange_declare(exchange="tracker.events", exchange_type="topic", durable=True)
-        queue = channel.queue_declare("", exclusive=True).method.queue
-        channel.queue_bind(queue, "tracker.events", routing_key="comment.added")
+        monkeypatch.setattr(worker, "engine", test_engine)
+        activity_service = Path(__file__).resolve().parents[2] / "activity-service"
+        with pika.BlockingConnection(parameters) as connection:
+            channel = connection.channel()
+            channel.exchange_declare(exchange="tracker.events", exchange_type="topic", durable=True)
+            queue = channel.queue_declare("", exclusive=True).method.queue
+            channel.queue_bind(queue, "tracker.events", routing_key="comment.added")
 
-        subprocess.run(
-            [
-                sys.executable, "-c",
-                (
-                    "from types import SimpleNamespace\n"
-                    "from sys import argv\n"
-                    "from app.services.comment_service import publish_comment_added\n"
-                    "issue, comment, author = argv[1:]\n"
-                    "publish_comment_added(SimpleNamespace(issue_id=issue, id=comment, "
-                    "actor_id=author, body='Test comment'), 'TEST-87')"
-                ),
-                str(issue_id), str(comment_id), str(author_id),
-            ],
-            cwd=activity_service,
-            env={**os.environ, "RABBITMQ_URL": broker_url},
-            check=True,
-            timeout=15,
-        )
-        method, properties, body = channel.basic_get(queue)
-        assert method is not None
-        envelope = EventEnvelope.model_validate_json(body)
-        assert properties.message_id == str(envelope.event_id)
+            subprocess.run(
+                [
+                    sys.executable, "-c",
+                    (
+                        "from types import SimpleNamespace\n"
+                        "from sys import argv\n"
+                        "from app.services.comment_service import publish_comment_added\n"
+                        "issue, comment, author = argv[1:]\n"
+                        "publish_comment_added(SimpleNamespace(issue_id=issue, id=comment, "
+                        "actor_id=author, body='Test comment'), 'TEST-87')"
+                    ),
+                    str(issue_id), str(comment_id), str(author_id),
+                ],
+                cwd=activity_service,
+                env={**os.environ, "RABBITMQ_URL": broker_url},
+                check=True,
+                timeout=15,
+            )
+            method, properties, body = channel.basic_get(queue)
+            assert method is not None
+            envelope = EventEnvelope.model_validate_json(body)
+            event_id = envelope.event_id
+            assert properties.message_id == str(envelope.event_id)
 
-        # Process and commit, then drop the channel before the broker gets the ACK.
-        unconfirmed = MagicMock()
-        worker.process_message(unconfirmed, method, properties, body)
-        unconfirmed.basic_ack.assert_called_once_with(delivery_tag=method.delivery_tag)
-        channel.close()
+            # Process and commit, then drop the channel before the broker gets the ACK.
+            unconfirmed = MagicMock()
+            worker.process_message(unconfirmed, method, properties, body)
+            unconfirmed.basic_ack.assert_called_once_with(delivery_tag=method.delivery_tag)
+            channel.close()
 
-        channel = connection.channel()
-        method, properties, body = channel.basic_get(queue)
-        assert method is not None and method.redelivered
-        worker.process_message(channel, method, properties, body)
-        assert channel.basic_get(queue)[0] is None
+            channel = connection.channel()
+            method, properties, body = channel.basic_get(queue)
+            assert method is not None and method.redelivered
+            worker.process_message(channel, method, properties, body)
+            assert channel.basic_get(queue)[0] is None
 
-    with Session(test_engine) as session:
-        notification = session.scalars(select(Notification).filter_by(issue_id=issue_id)).one()
-        assert notification.recipient_id == watcher_id
-        assert notification.actor_id == author_id
-        assert notification.issue_key == "TEST-87"
-        assert notification.data["comment_id"] == str(comment_id)
-        assert session.get(ProcessedEvent, envelope.event_id) is not None
+        with Session(test_engine) as session:
+            notification = session.scalars(select(Notification).filter_by(issue_id=issue_id)).one()
+            assert notification.recipient_id == watcher_id
+            assert notification.actor_id == author_id
+            assert notification.issue_key == "TEST-87"
+            assert notification.data["comment_id"] == str(comment_id)
+            assert session.get(ProcessedEvent, envelope.event_id) is not None
+    finally:
+        with Session(test_engine) as cleanup, cleanup.begin():
+            cleanup.execute(delete(Notification).where(Notification.issue_id == issue_id))
+            if event_id is not None:
+                cleanup.execute(delete(ProcessedEvent).where(ProcessedEvent.event_id == event_id))
+            cleanup.execute(delete(Watcher).where(Watcher.issue_id == issue_id))
+            cleanup.execute(delete(Recipient).where(Recipient.user_id == watcher_id))
 
 
 def test_private_notifications_filtered_before_limit_and_count(db_session, monkeypatch):

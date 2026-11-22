@@ -34,6 +34,7 @@ def test_watcher_endpoints_require_authentication(
 def test_watcher_endpoints_reject_invalid_tokens(
     client,
     method,
+    jwt_verification_key,
 ):
     issue_id = uuid4()
     url = f"/api/issues/{issue_id}/watchers"

@@ -1,4 +1,3 @@
-import os
 from concurrent.futures import ThreadPoolExecutor, TimeoutError
 from threading import Event
 from uuid import uuid4
@@ -7,22 +6,24 @@ import pytest
 from app.models import DeletedIssue, TimelineEntry
 from app.services.timeline_service import process_issue_event
 from common.events import build_event
-from sqlalchemy import create_engine, select
-from sqlalchemy.engine import make_url
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 
-@pytest.fixture(scope="module")
-def replay_engine():
-    database_url = os.getenv("TEST_ACTIVITY_DATABASE_URL")
-    if not database_url:
+@pytest.fixture
+def replay_context():
+    from app.core.database import engine
+
+    if engine is None:
         pytest.skip("TEST_ACTIVITY_DATABASE_URL is not configured")
-    url = make_url(database_url)
-    if url.get_backend_name() != "postgresql" or url.database != "activity_replay_test":
-        pytest.fail("Use a migrated disposable PostgreSQL activity_replay_test database")
-    engine = create_engine(url)
-    yield engine
-    engine.dispose()
+
+    issue_id = uuid4()
+    try:
+        yield engine, issue_id
+    finally:
+        with Session(engine) as cleanup, cleanup.begin():
+            cleanup.execute(delete(TimelineEntry).where(TimelineEntry.issue_id == issue_id))
+            cleanup.execute(delete(DeletedIssue).where(DeletedIssue.issue_id == issue_id))
 
 
 def issue_events(issue_id, actor_id):
@@ -41,8 +42,9 @@ def process(session, event):
 
 
 @pytest.mark.parametrize("delete_first", [True, False])
-def test_concurrent_delete_and_update_leave_no_history(replay_engine, delete_first):
-    issue_id, actor_id = uuid4(), uuid4()
+def test_concurrent_delete_and_update_leave_no_history(replay_context, delete_first):
+    replay_engine, issue_id = replay_context
+    actor_id = uuid4()
     created, updated, deleted = issue_events(issue_id, actor_id)
     with Session(replay_engine) as session, session.begin():
         process(session, created)
@@ -74,8 +76,9 @@ def test_concurrent_delete_and_update_leave_no_history(replay_engine, delete_fir
         assert list(session.scalars(select(TimelineEntry).filter_by(issue_id=issue_id))) == []
 
 
-def test_rollback_releases_lock_and_retry_deduplicates(replay_engine):
-    issue_id, actor_id = uuid4(), uuid4()
+def test_rollback_releases_lock_and_retry_deduplicates(replay_context):
+    replay_engine, issue_id = replay_context
+    actor_id = uuid4()
     created, updated, deleted = issue_events(issue_id, actor_id)
     with Session(replay_engine) as session, session.begin():
         process(session, created)
