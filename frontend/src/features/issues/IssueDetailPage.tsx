@@ -33,8 +33,8 @@ export function IssueDetailPage() {
   const listPath = state?.listPath ?? backlogPath ?? projectPath
 
   if (isPending) return <p className="work-panel work-state" role="status">Loading issue…</p>
-  if (!issue) {
-    const notFound = error instanceof ApiError && error.status === 404
+  const notFound = error instanceof ApiError && error.status === 404
+  if (!issue || notFound) {
     return (
       <>
         <nav className="work-breadcrumb" aria-label="Breadcrumb"><Link to={listPath}>Back to issues</Link></nav>

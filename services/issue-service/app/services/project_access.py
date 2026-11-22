@@ -16,13 +16,12 @@ def project_ids_for(user_id: UUID):
 
 
 def find_membership(
-    db: Session, project_id: UUID, user_id: UUID
+    db: Session, project_id: UUID, user_id: UUID, *, lock: bool = False
 ) -> ProjectMember | None:
-    return db.scalar(
-        select(ProjectMember).where(
-            ProjectMember.project_id == project_id, ProjectMember.user_id == user_id
-        )
+    query = select(ProjectMember).where(
+        ProjectMember.project_id == project_id, ProjectMember.user_id == user_id
     )
+    return db.scalar(query.with_for_update() if lock else query)
 
 
 def require_project_member(

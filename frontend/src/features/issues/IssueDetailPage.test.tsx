@@ -49,10 +49,11 @@ const issue: IssueDetail = {
   issue_links: [],
 }
 
-function renderIssueDetails(issueId = 'issue-1') {
+function renderIssueDetails(issueId = 'issue-1', cachedIssue?: IssueDetail) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
+  if (cachedIssue) queryClient.setQueryData(['issue', issueId], cachedIssue)
   return render(
     <QueryClientProvider client={queryClient}>
       <MemoryRouter initialEntries={[`/issues/${issueId}`]}>
@@ -161,4 +162,14 @@ it('shows other API failures with a retry button', async () => {
   renderIssueDetails('issue-id')
   expect(await screen.findByRole('alert')).toHaveTextContent('Issue access denied')
   expect(screen.getByRole('button', { name: 'Try again' })).toBeEnabled()
+})
+
+
+it('hides previously loaded details when the API denies access', async () => {
+  vi.mocked(getIssue).mockRejectedValueOnce(new ApiError(404, 'ISSUE_NOT_FOUND', 'Issue not found'))
+  renderIssueDetails(issue.id, issue)
+
+  expect(await screen.findByRole('heading', { name: 'Issue not found' })).toBeInTheDocument()
+  expect(screen.queryByText(issue.title)).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Save changes' })).toBeNull()
 })

@@ -4,7 +4,6 @@ from uuid import uuid4
 import httpx
 import pytest
 from app.services import auth_client
-from cachetools import TTLCache
 
 
 @pytest.fixture(autouse=True)
@@ -17,11 +16,8 @@ def auth_environment(monkeypatch):
     ("status", "expected"),
     [("active", True), ("disabled", False), ("deleted", False), (None, False)],
 )
-def test_assignee_status_and_cache(monkeypatch, status, expected):
+def test_active_user_status(monkeypatch, status, expected):
     user_id = uuid4()
-    now = 0
-    cache = TTLCache(maxsize=1000, ttl=60, timer=lambda: now)
-    monkeypatch.setattr(auth_client, "_assignee_cache", cache)
     request = httpx.Request("GET", f"http://auth/internal/users/{user_id}")
     response = (
         httpx.Response(404, request=request)
@@ -33,14 +29,14 @@ def test_assignee_status_and_cache(monkeypatch, status, expected):
     get = Mock(return_value=response)
     monkeypatch.setattr(httpx, "get", get)
 
-    assert auth_client.validate_assignee(user_id) is expected
-    now = 59
-    assert auth_client.validate_assignee(user_id) is expected
+    assert auth_client.validate_active_user(user_id) is expected
     get.assert_called_once_with(
         str(request.url), headers={"X-Service-Token": "test-service-token"}, timeout=2.0
     )
-    now = 60
-    assert auth_client.validate_assignee(user_id) is expected
+    get.return_value = httpx.Response(
+        200, json={"id": str(user_id), "status": "disabled"}, request=request
+    )
+    assert auth_client.validate_active_user(user_id) is False
     assert get.call_count == 2
 
 
@@ -59,7 +55,7 @@ def test_assignee_status_and_cache(monkeypatch, status, expected):
         ),
     ],
 )
-def test_auth_failure_is_not_cached(monkeypatch, failure):
+def test_auth_failure_allows_retry(monkeypatch, failure):
     user_id = uuid4()
     get = Mock(
         side_effect=[
@@ -74,6 +70,6 @@ def test_auth_failure_is_not_cached(monkeypatch, failure):
     monkeypatch.setattr(httpx, "get", get)
 
     with pytest.raises(auth_client.AuthServiceUnavailableError):
-        auth_client.validate_assignee(user_id)
-    assert auth_client.validate_assignee(user_id) is True
+        auth_client.validate_active_user(user_id)
+    assert auth_client.validate_active_user(user_id) is True
     assert get.call_count == 2

@@ -5,7 +5,7 @@ from sqlalchemy.dialects.postgresql import insert
 
 from app.database import SessionLocal
 from app.models import Project, ProjectMember
-from app.services.auth_client import AuthServiceUnavailableError, validate_active_user
+from app.services.auth_client import AuthServiceUnavailableError, get_user_status
 
 
 def main() -> int:
@@ -18,7 +18,8 @@ def main() -> int:
             select(Project.id, Project.created_by)
             .where(
                 ~exists().where(
-                    ProjectMember.project_id == Project.id, ProjectMember.role == "admin"
+                    ProjectMember.project_id == Project.id,
+                    ProjectMember.role == "admin",
                 )
             )
             .order_by(Project.id)
@@ -27,14 +28,16 @@ def main() -> int:
             reason = "missing creator"
             if creator_id is not None:
                 try:
-                    active = validate_active_user(creator_id)
+                    status = get_user_status(creator_id)
                 except AuthServiceUnavailableError:
                     reason = "Auth Service validation unavailable"
                 else:
-                    if active:
+                    if status == "active":
                         db.execute(
                             insert(ProjectMember)
-                            .values(project_id=project_id, user_id=creator_id, role="admin")
+                            .values(
+                                project_id=project_id, user_id=creator_id, role="admin"
+                            )
                             .on_conflict_do_update(
                                 constraint="uq_project_members_project_user",
                                 set_={"role": "admin"},
@@ -43,7 +46,11 @@ def main() -> int:
                         db.commit()
                         print(f"{project_id} added verified creator as admin")
                         continue
-                    reason = "creator is inactive or unknown"
+                    reason = (
+                        "creator not found"
+                        if status is None
+                        else f"creator is {status}"
+                    )
             unresolved += 1
             print(f"{project_id} unresolved ({reason})")
     return int(unresolved > 0)

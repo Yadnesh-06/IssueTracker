@@ -40,7 +40,7 @@ from app.schemas.issue import (
     IssueReplace,
     IssueResponse,
 )
-from app.services.auth_client import validate_assignee
+from app.services.auth_client import validate_active_user
 from app.utils.ranking import (
     RankSpaceExhaustedError,
     rank_between,
@@ -354,7 +354,7 @@ def update_issue(
             if (
                 field == "assignee_id"
                 and new_value is not None
-                and not validate_assignee(new_value)
+                and not validate_active_user(new_value)
             ):
                 raise InvalidAssigneeError()
 
@@ -445,7 +445,7 @@ def create_issue(
             ):
                 raise InvalidSprintAssignmentError()
 
-        if data.assignee_id is not None and not validate_assignee(
+        if data.assignee_id is not None and not validate_active_user(
             data.assignee_id,
         ):
             raise InvalidAssigneeError()

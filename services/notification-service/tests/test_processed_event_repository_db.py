@@ -25,9 +25,7 @@ def test_engine():
     database_url = os.getenv("TEST_NOTIFICATION_DATABASE_URL")
 
     if not database_url:
-        pytest.skip(
-            "TEST_NOTIFICATION_DATABASE_URL is not configured"
-        )
+        pytest.skip("TEST_NOTIFICATION_DATABASE_URL is not configured")
 
     url = make_url(database_url)
 
@@ -86,9 +84,7 @@ def test_duplicate_event_claim_is_rejected(db_session):
     assert claim_event(db_session, event_id) is False
 
     stored_events = db_session.scalars(
-        select(ProcessedEvent).where(
-            ProcessedEvent.event_id == event_id
-        )
+        select(ProcessedEvent).where(ProcessedEvent.event_id == event_id)
     ).all()
 
     assert len(stored_events) == 1
@@ -174,9 +170,7 @@ def test_concurrent_event_claims_only_one_succeeds(test_engine):
 
         with Session(test_engine) as session:
             stored = session.scalars(
-                select(ProcessedEvent).where(
-                    ProcessedEvent.event_id == event_id
-                )
+                select(ProcessedEvent).where(ProcessedEvent.event_id == event_id)
             ).all()
 
             assert len(stored) == 1
@@ -184,9 +178,7 @@ def test_concurrent_event_claims_only_one_succeeds(test_engine):
     finally:
         with Session(test_engine) as cleanup:
             cleanup.execute(
-                delete(ProcessedEvent).where(
-                    ProcessedEvent.event_id == event_id
-                )
+                delete(ProcessedEvent).where(ProcessedEvent.event_id == event_id)
             )
             cleanup.commit()
 
@@ -283,9 +275,7 @@ def test_real_worker_persists_notifications_without_duplicates(
             event.model_dump_json().encode(),
         )
 
-        channel.basic_ack.assert_called_once_with(
-            delivery_tag=123
-        )
+        channel.basic_ack.assert_called_once_with(delivery_tag=123)
         channel.basic_nack.assert_not_called()
         channel.basic_reject.assert_not_called()
 
@@ -333,9 +323,7 @@ def test_real_worker_persists_notifications_without_duplicates(
 
         with Session(test_engine) as session:
             notifications = session.scalars(
-                select(Notification).where(
-                    Notification.issue_id == issue_id
-                )
+                select(Notification).where(Notification.issue_id == issue_id)
             ).all()
 
             processed = session.scalars(
@@ -352,10 +340,7 @@ def test_real_worker_persists_notifications_without_duplicates(
         assert len(processed) == 2
         assert len(notifications) == 3
 
-        result = {
-            (n.recipient_id, n.type)
-            for n in notifications
-        }
+        result = {(n.recipient_id, n.type) for n in notifications}
 
         assert result == {
             (watcher_id, "status_changed"),
@@ -363,19 +348,14 @@ def test_real_worker_persists_notifications_without_duplicates(
             (mentioned_id, "mention"),
         }
 
-        assert all(
-            n.recipient_id not in {actor_id, inactive_id}
-            for n in notifications
-        )
+        assert all(n.recipient_id not in {actor_id, inactive_id} for n in notifications)
 
         assert all(n.issue_key == "TEST-44" for n in notifications)
 
     finally:
         with Session(test_engine) as cleanup:
             cleanup.execute(
-                delete(Notification).where(
-                    Notification.issue_id == issue_id
-                )
+                delete(Notification).where(Notification.issue_id == issue_id)
             )
             cleanup.execute(
                 delete(ProcessedEvent).where(
@@ -387,11 +367,7 @@ def test_real_worker_persists_notifications_without_duplicates(
                     )
                 )
             )
-            cleanup.execute(
-                delete(Watcher).where(
-                    Watcher.issue_id == issue_id
-                )
-            )
+            cleanup.execute(delete(Watcher).where(Watcher.issue_id == issue_id))
             cleanup.execute(
                 delete(Recipient).where(
                     Recipient.user_id.in_(
@@ -405,3 +381,44 @@ def test_real_worker_persists_notifications_without_duplicates(
                 )
             )
             cleanup.commit()
+
+
+def test_private_notifications_filtered_before_limit_and_count(db_session, monkeypatch):
+    from app.services import notification_service
+
+    recipient_id = uuid4()
+    visible_issue, hidden_issue = uuid4(), uuid4()
+    for issue_id in (visible_issue, hidden_issue):
+        db_session.add(
+            Notification(
+                recipient_id=recipient_id,
+                issue_id=issue_id,
+                issue_key="PRIVATE-1",
+                actor_id=uuid4(),
+                type="comment",
+            )
+        )
+    db_session.flush()
+
+    allowed = {visible_issue}
+    monkeypatch.setattr(
+        notification_service,
+        "accessible_issues",
+        lambda issue_ids, _: set(issue_ids) & allowed,
+    )
+    args = {"user_id": recipient_id, "authorization": "Bearer test-token"}
+    listed = notification_service.list_user_notifications(db_session, limit=1, **args)
+    assert [notification.issue_id for notification in listed] == [visible_issue]
+    assert notification_service.get_unread_count(db_session, **args) == 1
+
+    allowed.clear()
+    assert notification_service.list_user_notifications(db_session, **args) == []
+    assert notification_service.get_unread_count(db_session, **args) == 0
+    assert (
+        len(
+            db_session.scalars(
+                select(Notification).where(Notification.recipient_id == recipient_id)
+            ).all()
+        )
+        == 2
+    )

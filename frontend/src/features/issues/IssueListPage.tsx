@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Link, useOutletContext, useSearchParams } from 'react-router-dom'
 import { type SubmitEvent } from 'react'
 import { issuePriorities, issueStatuses, issueTypes, listIssues } from '../../api/issues'
+import { ApiError } from '../../api/ApiError'
 import type { Project } from '../../api/projects'
 import { ProjectMark } from '../../components/ProjectMark'
 import { IssuePriorityBadge, IssueStatusBadge, IssueTypeBadge } from './IssueBadges'
@@ -61,6 +62,13 @@ export function IssueListPage() {
     else next.delete('offset')
     setParams(next)
   }
+
+  if (project && error instanceof ApiError && error.status === 404) return (
+    <>
+      <WorkError error={error} fallback="Unable to load project issues." />
+      <Link to="/projects">Back to projects</Link>
+    </>
+  )
 
   return (
     <>

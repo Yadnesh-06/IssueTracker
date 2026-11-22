@@ -2,14 +2,15 @@ from typing import Annotated
 from uuid import UUID
 
 from common.auth import CurrentUser, get_current_user
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from common.events import build_event
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from psycopg.errors import UniqueViolation
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.models import Project, ProjectMember
+from app.models import Issue, OutboxEvent, Project, ProjectMember
 from app.schemas import ProjectCreate, ProjectResponse
 from app.schemas.project_member import ProjectMemberCreate, ProjectMemberResponse
 from app.services.auth_client import AuthServiceUnavailableError, validate_active_user
@@ -159,13 +160,14 @@ def add_project_member(
 
 @router.delete("/{project_id}/members/{user_id}", status_code=204)
 def remove_project_member(
+    request: Request,
     project_id: UUID,
     user_id: UUID,
     current_user: Annotated[CurrentUser, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ):
     require_project_member(db, project_id, current_user.id, admin=True)
-    membership = find_membership(db, project_id, user_id)
+    membership = find_membership(db, project_id, user_id, lock=True)
     if membership is None:
         raise HTTPException(
             404,
@@ -178,6 +180,31 @@ def remove_project_member(
                 "code": "ADMIN_REMOVAL_FORBIDDEN",
                 "message": "Project admin cannot be removed",
             },
+        )
+    assignments = db.execute(
+        update(Issue)
+        .where(Issue.project_id == project_id, Issue.assignee_id == user_id)
+        .values(assignee_id=None)
+        .returning(Issue.id, Issue.key)
+    ).all()
+    for issue_id, issue_key in assignments:
+        event = build_event(
+            type="issue.updated",
+            request_id=getattr(request.state, "request_id", None),
+            payload={
+                "issue_id": str(issue_id),
+                "project_id": str(project_id),
+                "key": issue_key,
+                "actor_id": str(current_user.id),
+                "changes": [{"field": "assignee_id", "from": str(user_id), "to": None}],
+            },
+        )
+        db.add(
+            OutboxEvent(
+                event_id=event.event_id,
+                type=event.type,
+                payload=event.model_dump(mode="json"),
+            )
         )
     db.delete(membership)
     db.commit()

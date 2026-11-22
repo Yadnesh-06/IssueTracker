@@ -38,8 +38,8 @@ export interface UserSearchResult {
   display_name: string | null
 }
 
-export async function searchUsers(query: string, signal?: AbortSignal) {
-  const params = new URLSearchParams({ q: query, limit: '10' })
+export async function searchUsers(query: string, signal?: AbortSignal, limit = 10) {
+  const params = new URLSearchParams({ q: query, limit: String(limit) })
   const response = await apiFetch<{ users: UserSearchResult[] }>(
     `/api/users/search?${params}`,
     { signal },

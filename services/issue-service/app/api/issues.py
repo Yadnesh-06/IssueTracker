@@ -176,7 +176,10 @@ def list_issues_endpoint(
 def _validate_assignee_membership(
     db: Session, project_id: UUID, assignee_id: UUID | None
 ):
-    if assignee_id is not None and find_membership(db, project_id, assignee_id) is None:
+    if (
+        assignee_id is not None
+        and find_membership(db, project_id, assignee_id, lock=True) is None
+    ):
         raise InvalidAssigneeError()
 
 
