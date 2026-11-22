@@ -2,6 +2,7 @@
 ALPHABET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
 BASE = len(ALPHABET)
 RANK_LENGTH = 12
+MAX_RANK_LENGTH = 64
 MAX_RANK = BASE**RANK_LENGTH - 1
 RANK_GAP = 2**32
 
@@ -25,9 +26,8 @@ def encode_rank(value: int) -> str:
 
 
 def decode_rank(rank: str) -> int:
-    """Decode a fixed-width base62 rank."""
-    if len(rank) != RANK_LENGTH:
-        raise ValueError("Invalid rank length")
+    """Decode a base62 rank."""
+    _validate_rank(rank)
 
     value = 0
 
@@ -46,36 +46,67 @@ def rank_between(
     lower: str | None,
     upper: str | None,
 ) -> str:
-    """Generate a rank between two existing ranks."""
-    lower_value = decode_rank(lower) if lower is not None else 0
-    upper_value = decode_rank(upper) if upper is not None else MAX_RANK
+    """Return the shortest base62 key between two lexicographic ranks."""
+    if lower is not None:
+        _validate_rank(lower)
+    if upper is not None:
+        _validate_rank(upper)
 
-    if lower_value >= upper_value:
+    if lower is not None and upper is not None and lower >= upper:
         raise ValueError("Lower rank must be less than upper rank")
 
     if lower is None and upper is None:
-        return encode_rank(RANK_GAP)
-
-    if upper is None:
-        candidate = lower_value + RANK_GAP
-
-        if candidate > MAX_RANK:
-            raise RankSpaceExhaustedError()
-
-        return encode_rank(candidate)
+        return ALPHABET[BASE // 2]
 
     if lower is None:
-        candidate = upper_value - RANK_GAP
-
-        if candidate <= 0:
-            raise RankSpaceExhaustedError()
-
-        return encode_rank(candidate)
-
-    if upper_value - lower_value <= 1:
+        upper_digit = ALPHABET.index(upper[0])
+        if upper_digit > 0:
+            return ALPHABET[upper_digit // 2]
+        if len(upper) > 1:
+            return ALPHABET[0]
         raise RankSpaceExhaustedError()
 
-    return encode_rank((lower_value + upper_value) // 2)
+    if upper is None:
+        for index, character in enumerate(lower):
+            digit = ALPHABET.index(character)
+            if digit < BASE - 1:
+                midpoint = (digit + BASE) // 2
+                return lower[:index] + ALPHABET[midpoint]
+        return _checked(lower + ALPHABET[BASE // 2])
+
+    common_length = 0
+    while (
+        common_length < min(len(lower), len(upper))
+        and lower[common_length] == upper[common_length]
+    ):
+        common_length += 1
+
+    if common_length == len(lower):
+        candidate = lower + ALPHABET[0]
+        if candidate == upper:
+            raise RankSpaceExhaustedError()
+        return _checked(candidate)
+
+    lower_digit = ALPHABET.index(lower[common_length])
+    upper_digit = ALPHABET.index(upper[common_length])
+    if upper_digit - lower_digit > 1:
+        midpoint = (lower_digit + upper_digit) // 2
+        return lower[:common_length] + ALPHABET[midpoint]
+
+    return _checked(lower + ALPHABET[0])
+
+
+def _validate_rank(rank: str) -> None:
+    if not rank or len(rank) > MAX_RANK_LENGTH:
+        raise ValueError("Invalid rank length")
+    if any(character not in ALPHABET for character in rank):
+        raise ValueError("Invalid rank character")
+
+
+def _checked(rank: str) -> str:
+    if len(rank) > MAX_RANK_LENGTH:
+        raise RankSpaceExhaustedError()
+    return rank
 
 
 def rebalance_ranks(count: int) -> list[str]:

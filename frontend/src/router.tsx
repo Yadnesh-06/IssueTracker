@@ -1,14 +1,14 @@
 import { createBrowserRouter, Navigate } from 'react-router-dom'
 
-import {
-  ProjectsPlaceholder,
-} from './components/PlaceholderPages'
-
 import { ProtectedRoute } from './auth/ProtectedRoute'
 import { LoginPage } from './features/auth/LoginPage'
 import { RegisterPage } from './features/auth/RegisterPage'
 import { ForgotPasswordPage } from './features/auth/ForgotPasswordPage'
 import { ResetPasswordPage } from './features/auth/ResetPasswordPage'
+import { BacklogPage } from './features/backlog/BacklogPage'
+import { BoardPage } from './features/board/BoardPage'
+import { ProjectsPage } from './features/projects/ProjectsPage'
+import { IssueDetailPage } from './features/issues/IssueDetailPage'
 
 export const router = createBrowserRouter([
   {
@@ -28,7 +28,19 @@ export const router = createBrowserRouter([
     children: [
       {
         path: '/projects',
-        element: <ProjectsPlaceholder />,
+        element: <ProjectsPage />,
+      },
+      {
+        path: '/projects/:projectId/backlog',
+        element: <BacklogPage />,
+      },
+      {
+        path: '/projects/:projectId/board',
+        element: <BoardPage />,
+      },
+      {
+        path: '/issues/:issueId',
+        element: <IssueDetailPage />,
       },
     ],
   },

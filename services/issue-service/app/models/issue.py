@@ -58,8 +58,7 @@ class Issue(Base):
             name="ck_issues_story_points_non_negative",
         ),
         CheckConstraint(
-            "start_date IS NULL OR due_date IS NULL "
-            "OR start_date <= due_date",
+            "start_date IS NULL OR due_date IS NULL OR start_date <= due_date",
             name="ck_issues_date_range",
         ),
         Index(
@@ -75,6 +74,7 @@ class Issue(Base):
             "ix_issues_parent",
             "parent_id",
         ),
+        Index("ix_issues_sprint", "sprint_id"),
         Index(
             "ix_issues_project_rank",
             "project_id",
@@ -123,9 +123,7 @@ class Issue(Base):
         Enum(
             IssueType,
             name="issue_type",
-            values_callable=lambda enum_cls: [
-                member.value for member in enum_cls
-            ],
+            values_callable=lambda enum_cls: [member.value for member in enum_cls],
         ),
         nullable=False,
     )
@@ -144,9 +142,7 @@ class Issue(Base):
         Enum(
             IssueStatus,
             name="issue_status",
-            values_callable=lambda enum_cls: [
-                member.value for member in enum_cls
-            ],
+            values_callable=lambda enum_cls: [member.value for member in enum_cls],
         ),
         nullable=False,
         default=IssueStatus.TODO,
@@ -157,9 +153,7 @@ class Issue(Base):
         Enum(
             IssuePriority,
             name="issue_priority",
-            values_callable=lambda enum_cls: [
-                member.value for member in enum_cls
-            ],
+            values_callable=lambda enum_cls: [member.value for member in enum_cls],
         ),
         nullable=False,
         default=IssuePriority.NONE,
@@ -179,6 +173,12 @@ class Issue(Base):
     parent_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("issues.id", name="fk_issues_parent_id_issues"),
+        nullable=True,
+    )
+
+    sprint_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("sprints.id", name="fk_issues_sprint_id_sprints"),
         nullable=True,
     )
 
@@ -205,7 +205,7 @@ class Issue(Base):
     )
 
     rank: Mapped[str] = mapped_column(
-        String(64),
+        String(64, collation="C"),
         nullable=False,
     )
 

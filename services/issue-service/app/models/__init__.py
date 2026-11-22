@@ -7,6 +7,7 @@ from app.models.issue import (
 )
 from app.models.outbox import OutboxEvent
 from app.models.project import Project
+from app.models.sprint import Sprint, SprintState
 
 __all__ = [
     "Base",
@@ -16,4 +17,6 @@ __all__ = [
     "IssueType",
     "OutboxEvent",
     "Project",
+    "Sprint",
+    "SprintState",
 ]
