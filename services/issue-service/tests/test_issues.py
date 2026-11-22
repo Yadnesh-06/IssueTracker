@@ -1,4 +1,3 @@
-
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
@@ -13,7 +12,9 @@ from app.services.auth_client import AuthServiceUnavailableError
 from app.services.issue_service import (
     InvalidAssigneeError,
     InvalidParentIssueError,
+    IssueHasSubtasksError,
     IssueNotFoundError,
+    IssueNotReporterError,
     ParentIssueNotFoundError,
     ProjectNotFoundError,
 )
@@ -64,6 +65,7 @@ def make_issue(reporter_id):
         reporter_id=reporter_id,
         assignee_id=None,
         parent_id=None,
+        sprint_id=None,
         labels=[],
         story_points=Decimal(3),
         start_date=None,
@@ -79,10 +81,7 @@ def make_issue(reporter_id):
 @pytest.fixture
 def issue_list_data(db_session):
     def project_key():
-        suffix = "".join(
-            chr(ord("A") + int(char, 16))
-            for char in uuid4().hex[:6]
-        )
+        suffix = "".join(chr(ord("A") + int(char, 16)) for char in uuid4().hex[:6])
         return f"P{suffix}"
 
     project = Project(
@@ -194,10 +193,7 @@ def test_create_issue_returns_201(client):
     assert response.json()["number"] == 1
 
     create_issue_mock.assert_called_once()
-    assert (
-        create_issue_mock.call_args.kwargs["reporter_id"]
-        == user.id
-    )
+    assert create_issue_mock.call_args.kwargs["reporter_id"] == user.id
 
 
 def test_get_issue_returns_details(stateless_client):
@@ -228,7 +224,7 @@ def test_get_issue_returns_details(stateless_client):
     assert response.json()["id"] == str(issue.id)
     assert response.json()["parent_key"] == "PARENT-1"
     assert response.json()["subtasks"][0]["key"] == "TEST-2"
-    assert "sprint_id" not in response.json()
+    assert response.json()["sprint_id"] is None
     assert "number" not in response.json()
     get_issue_mock.assert_called_once()
 
@@ -250,6 +246,58 @@ def test_get_issue_for_nonexistent_id_returns_404(stateless_client):
 
     assert response.status_code == 404
     assert response.json()["code"] == "ISSUE_NOT_FOUND"
+
+
+def test_delete_issue_requires_authentication(stateless_client):
+    response = stateless_client.delete(f"/api/issues/{uuid4()}")
+
+    assert response.status_code == 401
+
+
+def test_delete_issue_returns_204_for_authenticated_reporter(stateless_client):
+    user = authenticate_client(stateless_client)
+    issue_id = uuid4()
+
+    with patch("app.api.issues.delete_issue") as delete_mock:
+        response = stateless_client.delete(
+            f"/api/issues/{issue_id}",
+            headers=auth_headers(),
+        )
+
+    assert response.status_code == 204
+    assert response.content == b""
+    delete_mock.assert_called_once()
+    assert delete_mock.call_args.kwargs["issue_id"] == issue_id
+    assert delete_mock.call_args.kwargs["actor_id"] == user.id
+
+
+@pytest.mark.parametrize(
+    ("error", "expected_status", "expected_code"),
+    [
+        (IssueNotReporterError(), 403, "NOT_REPORTER"),
+        (IssueHasSubtasksError(), 409, "HAS_SUBTASKS"),
+        (IssueNotFoundError(), 404, "ISSUE_NOT_FOUND"),
+    ],
+)
+def test_delete_issue_maps_domain_errors(
+    stateless_client,
+    error,
+    expected_status,
+    expected_code,
+):
+    authenticate_client(stateless_client)
+
+    with patch(
+        "app.api.issues.delete_issue",
+        side_effect=error,
+    ):
+        response = stateless_client.delete(
+            f"/api/issues/{uuid4()}",
+            headers=auth_headers(),
+        )
+
+    assert response.status_code == expected_status
+    assert response.json()["code"] == expected_code
 
 
 def test_internal_issue_lookup_returns_activity_metadata(
@@ -351,7 +399,7 @@ def test_list_issues_returns_snake_case_page_with_parent_key(
     assert item["parent_key"] == issue_list_data["parent"].key
     assert "assignee_id" in item
     assert "assigneeId" not in item
-    assert "sprint_id" not in item
+    assert item["sprint_id"] is None
 
 
 def test_list_issues_default_order_and_maximum_limit(
@@ -527,7 +575,7 @@ def test_list_issues_without_authentication_returns_401(stateless_client):
         ({"limit": 101}, "VALIDATION_ERROR"),
         ({"offset": -1}, "VALIDATION_ERROR"),
         ({"assignee": "not-a-uuid"}, "INVALID_ASSIGNEE_FILTER"),
-        ({"sprint": "none"}, "SPRINT_FILTER_UNAVAILABLE"),
+        ({"sprint": "not-a-uuid"}, "INVALID_SPRINT_FILTER"),
         ({"status": "unknown"}, "VALIDATION_ERROR"),
     ],
 )

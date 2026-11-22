@@ -1,4 +1,3 @@
-
 from uuid import UUID
 
 from sqlalchemy import func, or_, select, update
@@ -11,6 +10,8 @@ from app.models import (
     IssueType,
     OutboxEvent,
     Project,
+    Sprint,
+    SprintState,
 )
 
 
@@ -69,6 +70,9 @@ def list_issues(
     order: str,
     limit: int,
     offset: int,
+    sprint_id: UUID | None = None,
+    backlog_only: bool = False,
+    active_sprint_only: bool = False,
 ) -> tuple[list[tuple[Issue, str | None]], int]:
     """Return a filtered issue page and its total matching row count."""
     filters = []
@@ -88,6 +92,19 @@ def list_issues(
         filters.append(Issue.labels.contains([label]))
     if parent_id is not None:
         filters.append(Issue.parent_id == parent_id)
+    if backlog_only:
+        filters.append(Issue.sprint_id.is_(None))
+    elif sprint_id is not None:
+        filters.append(Issue.sprint_id == sprint_id)
+    elif active_sprint_only and project_id is not None:
+        filters.append(
+            Issue.sprint_id.in_(
+                select(Sprint.id).where(
+                    Sprint.project_id == project_id,
+                    Sprint.state == SprintState.ACTIVE,
+                )
+            )
+        )
     if query is not None:
         filters.append(
             or_(
@@ -105,9 +122,7 @@ def list_issues(
     )
 
     if query is not None:
-        statement = statement.order_by(
-            func.similarity(Issue.title, query).desc()
-        )
+        statement = statement.order_by(func.similarity(Issue.title, query).desc())
 
     if order == "rank":
         statement = statement.order_by(Issue.rank, Issue.id)

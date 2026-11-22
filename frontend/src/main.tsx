@@ -6,6 +6,7 @@ import { RouterProvider } from 'react-router-dom'
 import { AuthProvider } from './auth/AuthContext'
 import { router } from './router'
 import './index.css'
+import './features/workspace.css'
 
 const queryClient = new QueryClient({
   defaultOptions: {
