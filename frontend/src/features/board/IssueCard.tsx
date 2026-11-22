@@ -1,3 +1,5 @@
+import { Link } from 'react-router-dom'
+
 import type { IssueListItem } from '../../api/issues'
 import type { IssueStatus } from '../../api/issues'
 
@@ -54,10 +56,10 @@ export function IssueCard({
       title={draggable ? `Drag ${issue.key} to a status column` : undefined}
     >
       <div className="issue-card-topline">
-        <span className="issue-key">{issue.key}</span>
+        <Link className="issue-key issue-card-link" to={`/issues/${issue.id}`}>{issue.key}</Link>
         <span className={`issue-type issue-type-${issue.type}`}>{typeLabel}</span>
       </div>
-      <h3>{issue.title}</h3>
+      <h3><Link className="issue-card-link" to={`/issues/${issue.id}`}>{issue.title}</Link></h3>
       {issue.parent_id && issue.parent_key && (
         <p className="issue-parent-label">
           <span aria-hidden="true">↳</span> Subtask of <strong>{issue.parent_key}</strong>
