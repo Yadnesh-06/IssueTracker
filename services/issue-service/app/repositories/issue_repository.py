@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session, aliased
 
 from app.models import (
     Issue,
+    IssueLink,
     IssuePriority,
     IssueStatus,
     IssueType,
@@ -54,6 +55,53 @@ def get_issue_subtasks(
         ).all()
     )
 
+
+
+def get_issue_links(db: Session, issue_id: UUID) -> list[dict]:
+    """Fetch linked issues in either direction with the visible relationship."""
+    outgoing = db.execute(
+        select(
+            Issue.id,
+            Issue.key,
+            Issue.title,
+            IssueLink.link_type,
+        )
+        .join(IssueLink, IssueLink.linked_issue_id == Issue.id)
+        .where(IssueLink.issue_id == issue_id)
+    ).all()
+
+    incoming = db.execute(
+        select(
+            Issue.id,
+            Issue.key,
+            Issue.title,
+            IssueLink.link_type,
+        )
+        .join(IssueLink, IssueLink.issue_id == Issue.id)
+        .where(IssueLink.linked_issue_id == issue_id)
+    ).all()
+
+
+    links = [
+        {
+            "linked_issue_id": row.id,
+            "linked_issue_key": row.key,
+            "linked_issue_title": row.title,
+            "link_type": row.link_type.value,
+        }
+        for row in outgoing
+    ]
+    links.extend(
+        {
+            "linked_issue_id": row.id,
+            "linked_issue_key": row.key,
+            "linked_issue_title": row.title,
+            "link_type": row.link_type.value,
+        }
+        for row in incoming
+    )
+
+    return sorted(links, key=lambda link: link["linked_issue_key"])
 
 def list_issues(
     db: Session,

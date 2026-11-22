@@ -1,5 +1,4 @@
 import { Link } from 'react-router-dom'
-
 import type { IssueListItem } from '../../api/issues'
 import type { IssueStatus } from '../../api/issues'
 
@@ -12,6 +11,7 @@ const statusLabels: Record<IssueStatus, string> = {
 
 interface IssueCardProps {
   issue: IssueListItem
+  projectId: string
   assigneeName?: string
   compact?: boolean
   onMoveUp?: () => void
@@ -27,6 +27,7 @@ interface IssueCardProps {
 
 export function IssueCard({
   issue,
+  projectId,
   assigneeName,
   compact = false,
   onMoveUp,
@@ -59,7 +60,11 @@ export function IssueCard({
         <Link className="issue-key issue-card-link" to={`/issues/${issue.id}`}>{issue.key}</Link>
         <span className={`issue-type issue-type-${issue.type}`}>{typeLabel}</span>
       </div>
-      <h3><Link className="issue-card-link" to={`/issues/${issue.id}`}>{issue.title}</Link></h3>
+      <h3>
+        <Link className="issue-card-link" to={`/projects/${projectId}/issues/${issue.id}`}>
+          {issue.title}
+        </Link>
+      </h3>
       {issue.parent_id && issue.parent_key && (
         <p className="issue-parent-label">
           <span aria-hidden="true">↳</span> Subtask of <strong>{issue.parent_key}</strong>

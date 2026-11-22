@@ -4,11 +4,13 @@ from decimal import Decimal
 from uuid import UUID
 
 from common.events import build_event
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.models import (
     Issue,
+    IssueLink,
+    IssueLinkType,
     IssuePriority,
     IssueStatus,
     IssueType,
@@ -22,6 +24,7 @@ from app.repositories.issue_repository import (
     add_outbox_event,
     allocate_issue_number,
     get_issue_by_id,
+    get_issue_links,
     get_issue_subtasks,
 )
 from app.repositories.issue_repository import (
@@ -62,6 +65,14 @@ class InvalidAssigneeError(Exception):
 
 
 class IssueNotFoundError(Exception):
+    pass
+
+
+class InvalidIssueLinkError(Exception):
+    pass
+
+
+class DuplicateIssueLinkError(Exception):
     pass
 
 
@@ -133,6 +144,7 @@ def get_issue_details(db: Session, issue_id: UUID) -> IssueDetail | None:
             **issue_data,
             "parent_key": parent.key if parent is not None else None,
             "subtasks": get_issue_subtasks(db, issue.id),
+            "issue_links": get_issue_links(db, issue.id),
         }
     )
 
@@ -570,6 +582,86 @@ def delete_issue(
         db.delete(issue)
         db.commit()
 
+    except Exception:
+        db.rollback()
+        raise
+
+
+def create_issue_link(
+    db: Session,
+    issue_id: UUID,
+    linked_issue_id: UUID,
+    link_type: IssueLinkType,
+) -> None:
+    """Create a relationship between two issues in the same project."""
+    try:
+        issue = get_issue_by_id(db, issue_id)
+        linked_issue = get_issue_by_id(db, linked_issue_id)
+
+        if issue is None or linked_issue is None:
+            raise IssueNotFoundError()
+
+        if issue.id == linked_issue.id or issue.project_id != linked_issue.project_id:
+            raise InvalidIssueLinkError()
+
+        issue_id, linked_issue_id = sorted((issue_id, linked_issue_id))
+
+        existing = db.scalar(
+            select(IssueLink).where(
+                or_(
+                    (
+                        (IssueLink.issue_id == issue_id)
+                        & (IssueLink.linked_issue_id == linked_issue_id)
+                    ),
+                    (
+                        (IssueLink.issue_id == linked_issue_id)
+                        & (IssueLink.linked_issue_id == issue_id)
+                    ),
+                )
+            )
+        )
+        if existing is not None:
+            raise DuplicateIssueLinkError()
+
+        db.add(
+            IssueLink(
+                issue_id=issue_id,
+                linked_issue_id=linked_issue_id,
+                link_type=link_type,
+            )
+        )
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+
+
+def delete_issue_link(
+    db: Session,
+    issue_id: UUID,
+    linked_issue_id: UUID,
+) -> None:
+    """Remove a relationship between two issues in either direction."""
+    try:
+        link = db.scalar(
+            select(IssueLink).where(
+                or_(
+                    (
+                        (IssueLink.issue_id == issue_id)
+                        & (IssueLink.linked_issue_id == linked_issue_id)
+                    ),
+                    (
+                        (IssueLink.issue_id == linked_issue_id)
+                        & (IssueLink.linked_issue_id == issue_id)
+                    ),
+                )
+            )
+        )
+        if link is None:
+            raise IssueNotFoundError()
+
+        db.delete(link)
+        db.commit()
     except Exception:
         db.rollback()
         raise

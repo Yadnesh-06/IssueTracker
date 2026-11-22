@@ -10,7 +10,7 @@ from pydantic import (
     model_validator,
 )
 
-from app.models import IssuePriority, IssueStatus, IssueType
+from app.models import IssueLinkType, IssuePriority, IssueStatus, IssueType
 
 
 class IssueCreate(BaseModel):
@@ -201,6 +201,20 @@ class IssueSubtaskResponse(BaseModel):
     type: IssueType
 
 
+class IssueLinkCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    linked_issue_id: UUID
+    link_type: IssueLinkType
+
+
+class IssueLinkResponse(BaseModel):
+    linked_issue_id: UUID
+    linked_issue_key: str
+    linked_issue_title: str
+    link_type: str
+
+
 class IssueDetail(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -225,3 +239,4 @@ class IssueDetail(BaseModel):
     start_date: date | None
     created_at: datetime
     subtasks: list[IssueSubtaskResponse]
+    issue_links: list[IssueLinkResponse] = []

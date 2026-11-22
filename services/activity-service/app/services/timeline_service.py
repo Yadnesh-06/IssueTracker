@@ -68,7 +68,7 @@ def _map_change(
     field: str,
     old_value: Any,
     new_value: Any,
-) -> tuple[str, dict[str, Any]] | None:
+) -> tuple[str, dict[str, Any]] | list[tuple[str, dict[str, Any]]] | None:
     if field == "assignee_id":
         entry_type = "assigned" if new_value is not None else "unassigned"
         return entry_type, {"from": old_value, "to": new_value}
@@ -137,14 +137,18 @@ def handle_issue_updated(
             isinstance(mapped, list)
         ) else [mapped]
 
-        for entry_type, data in mapped_entries:
+        for entry_index, (entry_type, data) in enumerate(mapped_entries):
+            entry_id = f"{event_id}:{index}"
+            if len(mapped_entries) > 1:
+                entry_id = f"{entry_id}:{entry_index}"
+
             _insert_entry(
                 session,
                 {
                     "issue_id": issue_id,
                     "entry_type": entry_type,
                     "actor_id": actor_id,
-                    "event_id": f"{event_id}:{index}",
+                    "event_id": entry_id,
                     "created_at": occurred_at,
                     "data": data,
                 },
