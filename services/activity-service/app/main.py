@@ -6,6 +6,8 @@ from common.logging import configure_logging
 from common.middleware import RequestIDMiddleware
 from fastapi import FastAPI, HTTPException
 
+from app.api import activity_router
+
 logger = configure_logging("activity")
 
 app = FastAPI(
@@ -43,3 +45,6 @@ def health_check():
         "db": "ok",
     }
 
+
+
+app.include_router(activity_router)
