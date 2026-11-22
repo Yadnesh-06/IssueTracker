@@ -1,0 +1,47 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { cleanup, render, screen, within } from '@testing-library/react'
+import { createMemoryRouter, RouterProvider, useOutletContext } from 'react-router-dom'
+import { afterEach, expect, it, vi } from 'vitest'
+import { listProjects, type Project } from '../api/projects'
+import { WorkLayout } from './WorkLayout'
+
+vi.mock('../api/projects', () => ({ listProjects: vi.fn() }))
+vi.mock('../auth/useAuth', () => ({ useAuth: () => ({ user: { username: 'developer' } }) }))
+vi.mock('./NotificationBell', () => ({ NotificationBell: () => null }))
+
+afterEach(cleanup)
+
+function ScopedPage() {
+  const { project } = useOutletContext<{ project?: Project }>()
+  return <h1>{project?.name ?? 'Issues'}</h1>
+}
+
+it('resolves a project beyond the shortcuts on a direct link and highlights it', async () => {
+  const firstPage: Project[] = Array.from({ length: 21 }, (_, index) => ({
+    id: `project-${index}`,
+    key: 'WORK',
+    name: `Project ${index}`,
+    issue_counter: 0,
+    created_by: null,
+    created_at: '2026-01-01T00:00:00Z',
+  }))
+  const directProject = { ...firstPage[0], id: 'direct-project', name: 'Direct project' }
+  vi.mocked(listProjects).mockImplementation(async (_, offset) =>
+    offset === 0 ? firstPage : [firstPage[20], directProject],
+  )
+  const router = createMemoryRouter([{
+    element: <WorkLayout />,
+    children: [{ path: '/issues', element: <ScopedPage /> }],
+  }], { initialEntries: ['/issues?project=direct-project'] })
+
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { staleTime: 60_000 } } })}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  )
+
+  expect(await screen.findByRole('heading', { name: 'Direct project' })).toBeVisible()
+  const shortcuts = within(screen.getByRole('navigation', { name: 'Project shortcuts' }))
+  expect(shortcuts.getByRole('link', { name: 'Direct project' })).toHaveAttribute('aria-current', 'page')
+  expect(vi.mocked(listProjects).mock.calls.map(([limit, offset]) => [limit, offset])).toEqual([[21, 0], [21, 20]])
+})

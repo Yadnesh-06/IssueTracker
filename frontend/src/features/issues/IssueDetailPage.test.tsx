@@ -4,26 +4,19 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { getIssue, getProjectIssues, updateIssue } from '../../api/issues'
+import { ApiError } from '../../api/ApiError'
+import { issueFixture } from './issueFixture'
 import type { IssueDetail } from '../../api/issues'
 import { IssueDetailPage } from './IssueDetailPage'
 
-vi.mock('../../api/issues', () => ({
+vi.mock('../../api/issues', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../../api/issues')>(),
   createIssue: vi.fn(),
   createIssueLink: vi.fn(),
   deleteIssueLink: vi.fn(),
   getIssue: vi.fn(),
   getProjectIssues: vi.fn(),
   updateIssue: vi.fn(),
-}))
-vi.mock('../projects/useProject', () => ({
-  useProject: () => ({
-    project: { id: 'project-1', name: 'Demo', key: 'DEMO' },
-    isPending: false,
-    isError: false,
-  }),
-}))
-vi.mock('../projects/ProjectWorkspace', () => ({
-  ProjectWorkspace: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
 }))
 vi.mock('../../hooks/useUsers', () => ({ useUsers: () => ({ data: [] }) }))
 vi.mock('../projects/useAssigneeNames', () => ({
@@ -56,13 +49,13 @@ const issue: IssueDetail = {
   issue_links: [],
 }
 
-function renderIssueDetails() {
+function renderIssueDetails(issueId = 'issue-1') {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
   return render(
     <QueryClientProvider client={queryClient}>
-      <MemoryRouter initialEntries={['/issues/issue-1']}>
+      <MemoryRouter initialEntries={[`/issues/${issueId}`]}>
         <Routes>
           <Route path="/issues/:issueId" element={<IssueDetailPage />} />
         </Routes>
@@ -71,9 +64,9 @@ function renderIssueDetails() {
   )
 }
 
-describe('IssueDetailPage advanced fields', () => {
-  afterEach(() => cleanup())
+afterEach(cleanup)
 
+describe('IssueDetailPage advanced fields', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     vi.mocked(getIssue).mockResolvedValue(issue)
@@ -141,4 +134,31 @@ describe('IssueDetailPage advanced fields', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Start date cannot be after due date.')
     expect(updateIssue).not.toHaveBeenCalled()
   })
+})
+
+it('loads and renders the issue details and linked subtasks', async () => {
+  vi.mocked(getIssue).mockResolvedValue(issueFixture)
+  vi.mocked(getProjectIssues).mockResolvedValue([])
+  renderIssueDetails('issue-id')
+  expect(screen.getByRole('status')).toHaveTextContent('Loading issue')
+  expect(await screen.findByRole('heading', { name: 'Fix login' })).toBeInTheDocument()
+  expect(screen.getByText('The login page fails.')).toBeInTheDocument()
+  expect(screen.getByText('reporter-id')).toBeInTheDocument()
+  expect(screen.getByRole('link', { name: 'TEAM-22 Check logs' })).toHaveAttribute('href', '/issues/child-id')
+  expect(screen.getByRole('link', { name: 'Project TEAM' })).toHaveAttribute('href', '/issues?project=project-id')
+})
+
+it('renders the not-found state for a missing issue', async () => {
+  vi.mocked(getIssue).mockRejectedValue(new ApiError(404, 'ISSUE_NOT_FOUND', 'Issue not found'))
+  vi.mocked(getProjectIssues).mockResolvedValue([])
+  renderIssueDetails('issue-id')
+  expect(await screen.findByRole('heading', { name: 'Issue not found' })).toBeInTheDocument()
+})
+
+it('shows other API failures with a retry button', async () => {
+  vi.mocked(getIssue).mockRejectedValue(new ApiError(403, 'FORBIDDEN', 'Issue access denied'))
+  vi.mocked(getProjectIssues).mockResolvedValue([])
+  renderIssueDetails('issue-id')
+  expect(await screen.findByRole('alert')).toHaveTextContent('Issue access denied')
+  expect(screen.getByRole('button', { name: 'Try again' })).toBeEnabled()
 })

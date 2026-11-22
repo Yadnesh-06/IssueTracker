@@ -1,35 +1,109 @@
 import { apiFetch } from './client'
 
-export type IssueStatus = 'todo' | 'in_progress' | 'in_review' | 'done'
-export type IssuePriority = 'none' | 'low' | 'medium' | 'high'
-export type IssueType = 'task' | 'story' | 'bug'
+export const issueTypes = { task: 'Task', story: 'Story', bug: 'Bug' } as const
+export const issueStatuses = {
+  todo: 'To Do',
+  in_progress: 'In Progress',
+  in_review: 'In Review',
+  done: 'Done',
+} as const
+export const issuePriorities = { none: 'None', low: 'Low', medium: 'Medium', high: 'High' } as const
 
-export interface IssueListItem {
-  id: string
-  key: string
-  type: IssueType
+export type IssueStatus = keyof typeof issueStatuses
+export type IssuePriority = keyof typeof issuePriorities
+export type IssueType = keyof typeof issueTypes
+
+export interface IssueFields {
+  type: keyof typeof issueTypes
   title: string
-  status: IssueStatus
-  priority: IssuePriority
+  description: string | null
+  priority: keyof typeof issuePriorities
   assignee_id: string | null
+  labels: string[]
+  story_points: string | number | null
+  start_date: string | null
+  due_date: string | null
+}
+
+export type IssueCreate = Pick<IssueFields, 'type' | 'title'> &
+  Partial<IssueFields> & { project_id: string; parent_id?: string | null }
+
+export type IssuePatch = Partial<IssueFields & { status: keyof typeof issueStatuses }>
+
+export interface IssueResponse extends IssueFields {
+  id: string
+  project_id: string
+  number: number
+  key: string
+  status: keyof typeof issueStatuses
   reporter_id: string
   parent_id: string | null
-  parent_key: string | null
-  sprint_id: string | null
-  labels: string[]
-  story_points: number | null
-  due_date: string | null
+  sprint_id?: string | null
   rank: string
+  created_at: string
   updated_at: string
 }
 
+export type IssueListItem = Omit<IssueResponse, 'project_id' | 'number' | 'description' | 'start_date' | 'created_at'> &
+  { parent_key: string | null }
 
+export interface IssueDetail extends IssueListItem {
+  project_id: string
+  description: string | null
+  start_date: string | null
+  created_at: string
+  subtasks: IssueSubtask[]
+  issue_links?: IssueLink[]
+}
 
 interface IssueListResponse {
   items: IssueListItem[]
   total: number
   limit: number
   offset: number
+}
+
+export interface IssueFilters {
+  project?: string
+  sprint?: string
+  status?: (keyof typeof issueStatuses)[]
+  priority?: (keyof typeof issuePriorities)[]
+  type?: (keyof typeof issueTypes)[]
+  q?: string
+  order?: 'rank' | '-created_at'
+  limit: number
+  offset: number
+}
+
+export function listIssues(filters: IssueFilters, signal?: AbortSignal) {
+  const params = new URLSearchParams()
+  for (const [name, value] of Object.entries(filters)) {
+    if (Array.isArray(value)) {
+      for (const item of value) params.append(name, item)
+    } else if (value !== undefined && value !== '') {
+      params.set(name, String(value))
+    }
+  }
+  return apiFetch<IssueListResponse>(`/api/issues?${params}`, { signal })
+}
+
+export function createIssue(data: IssueCreate) {
+  return apiFetch<IssueResponse>('/api/issues', {
+    method: 'POST',
+    body: JSON.stringify(data),
+  })
+}
+
+export function getIssue(id: string, signal?: AbortSignal) {
+  return apiFetch<IssueDetail>(`/api/issues/${encodeURIComponent(id)}`, { signal })
+}
+
+export function updateIssue(id: string, data: IssuePatch, signal?: AbortSignal) {
+  return apiFetch<IssueDetail>(`/api/issues/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(data),
+    signal,
+  })
 }
 
 export interface IssueFilter {
@@ -47,8 +121,8 @@ export function rankIssue(
   neighbors: RankNeighbors,
 ): Promise<{ id: string; rank: string }> {
   return apiFetch<{ id: string; rank: string }>(
-    `/api/issues/${issueId}/rank`,
-    { method: 'PATCH', body: JSON.stringify(neighbors) },
+    `/api/issues/${encodeURIComponent(issueId)}/rank`,
+    { method: 'PATCH', body: JSON.stringify(neighbors), signal: AbortSignal.timeout(15_000) },
   )
 }
 
@@ -56,67 +130,35 @@ export function updateIssueStatus(
   issueId: string,
   status: IssueStatus,
 ): Promise<{ id: string; status: IssueStatus }> {
-  return apiFetch<{ id: string; status: IssueStatus }>(
-    `/api/issues/${issueId}`,
-    { method: 'PATCH', body: JSON.stringify({ status }) },
-  )
+  return updateIssue(issueId, { status }, AbortSignal.timeout(15_000))
 }
 
-export function updateIssueStoryPoints(
-  issueId: string,
-  storyPoints: number | null,
-): Promise<IssueDetail> {
-  return apiFetch<IssueDetail>(`/api/issues/${issueId}`, {
-    method: 'PATCH',
-    body: JSON.stringify({ story_points: storyPoints }),
-  })
+export function updateIssueStoryPoints(issueId: string, storyPoints: number | null) {
+  return updateIssue(issueId, { story_points: storyPoints })
 }
 
 export function updateIssueDates(
   issueId: string,
   dates: { start_date: string | null; due_date: string | null },
-): Promise<IssueDetail> {
-  return apiFetch<IssueDetail>(`/api/issues/${issueId}`, {
-    method: 'PATCH',
-    body: JSON.stringify(dates),
-  })
+) {
+  return updateIssue(issueId, dates)
 }
 
-export function getIssueDetails(issueId: string): Promise<IssueDetail> {
-  return apiFetch<IssueDetail>(`/api/issues/${issueId}`)
-}
-
+export const getIssueDetails = getIssue
 
 export async function getProjectIssues({
   projectId,
   sprint,
-}: IssueFilter): Promise<IssueListItem[]> {
+}: IssueFilter, signal?: AbortSignal): Promise<IssueListItem[]> {
   const limit = 100
-  const params = new URLSearchParams({
-    project: projectId,
-    limit: String(limit),
-    offset: '0',
-    order: 'rank',
-  })
+  const items: IssueListItem[] = []
 
-  if (sprint) {
-    params.set('sprint', sprint)
-  }
-
-  const firstPage = await apiFetch<IssueListResponse>(
-    `/api/issues?${params.toString()}`,
-  )
-  const items = [...firstPage.items]
-
-  for (let offset = firstPage.limit; offset < firstPage.total; offset += limit) {
-    params.set('offset', String(offset))
-    const page = await apiFetch<IssueListResponse>(
-      `/api/issues?${params.toString()}`,
-    )
+  for (let offset = 0; ;) {
+    const page = await listIssues({ project: projectId, sprint, limit, offset, order: 'rank' }, signal)
     items.push(...page.items)
+    offset += page.items.length
+    if (!page.items.length || offset >= page.total) return items
   }
-
-  return items
 }
 
 export interface IssueSubtask {
@@ -125,7 +167,7 @@ export interface IssueSubtask {
   title: string
   status: IssueStatus
   assignee_id: string | null
-  priority: IssuePriority
+  priority?: IssuePriority
   type: IssueType
 }
 
@@ -136,67 +178,12 @@ export interface IssueLink {
   link_type: string
 }
 
-export interface IssueDetail extends IssueListItem {
-  project_id: string
-  parent_key: string | null
-  description: string | null
-  start_date: string | null
-  created_at: string
-  subtasks: IssueSubtask[]
-  issue_links: IssueLink[]
-}
-
-export interface CreateIssueInput {
-  project_id: string
-  type: IssueType
-  title: string
-  description?: string | null
-  priority?: IssuePriority
-  parent_id?: string | null
-  assignee_id?: string | null
-  labels?: string[]
-  story_points?: number | null
-  start_date?: string | null
-  due_date?: string | null
-}
-
-export interface UpdateIssueInput {
-  labels?: string[]
-  story_points?: number | null
-  start_date?: string | null
-  due_date?: string | null
-}
-
-export function getIssue(issueId: string): Promise<IssueDetail> {
-  return apiFetch<IssueDetail>(`/api/issues/${issueId}`)
-}
-
-export function createIssue(
-  input: CreateIssueInput,
-): Promise<IssueListItem> {
-  return apiFetch<IssueListItem>('/api/issues', {
-    method: 'POST',
-    body: JSON.stringify(input),
-  })
-}
-
-export function updateIssue(
-  issueId: string,
-  input: UpdateIssueInput,
-): Promise<IssueDetail> {
-  return apiFetch<IssueDetail>(`/api/issues/${issueId}`, {
-    method: 'PATCH',
-    body: JSON.stringify(input),
-  })
-}
-
-
 export function createIssueLink(
   issueId: string,
   linkedIssueId: string,
   linkType: 'blocks' | 'relates_to' | 'duplicates',
 ): Promise<IssueDetail> {
-  return apiFetch<IssueDetail>(`/api/issues/${issueId}/links`, {
+  return apiFetch<IssueDetail>(`/api/issues/${encodeURIComponent(issueId)}/links`, {
     method: 'POST',
     body: JSON.stringify({
       linked_issue_id: linkedIssueId,
@@ -209,7 +196,7 @@ export function deleteIssueLink(
   issueId: string,
   linkedIssueId: string,
 ): Promise<void> {
-  return apiFetch<void>(`/api/issues/${issueId}/links/${linkedIssueId}`, {
+  return apiFetch<void>(`/api/issues/${encodeURIComponent(issueId)}/links/${encodeURIComponent(linkedIssueId)}`, {
     method: 'DELETE',
   })
 }

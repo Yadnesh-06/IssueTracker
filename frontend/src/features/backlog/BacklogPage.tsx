@@ -112,7 +112,7 @@ export function BacklogPage() {
         </div>
         {backlogQuery.isPending ? (
           <div className="workspace-subtle-state" role="status">Loading backlog…</div>
-        ) : backlogQuery.data?.length ? (
+        ) : backlogQuery.isError ? null : backlogQuery.data?.length ? (
           <div className="backlog-issue-list">
             {backlogQuery.data.map((issue, index) => (
               <IssueCard
@@ -145,7 +145,7 @@ export function BacklogPage() {
         </div>
         {sprintsQuery.isPending ? (
           <div className="workspace-subtle-state" role="status">Loading sprints…</div>
-        ) : sprints.length === 0 ? (
+        ) : sprintsQuery.isError ? null : sprints.length === 0 ? (
           <div className="workspace-subtle-state">No sprints for this project yet.</div>
         ) : (
           <div className="sprint-list">

@@ -1,48 +1,76 @@
-import { useEffect, useState } from 'react'
+import { useContext, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Link, useParams } from 'react-router-dom'
+import { Link, useLocation, useParams } from 'react-router-dom'
 
 import {
   createIssue,
   createIssueLink,
   deleteIssueLink,
-  getIssue,
   getProjectIssues,
   updateIssue,
+  type IssueDetail as Issue,
   type IssuePriority,
   type IssueType,
 } from '../../api/issues'
 import { useUsers } from '../../hooks/useUsers'
 import { useAssigneeNames } from '../projects/useAssigneeNames'
-import { ProjectWorkspace } from '../projects/ProjectWorkspace'
 import { ActivityTimeline } from './ActivityTimeline'
-import { useProject } from '../projects/useProject'
 import { refreshIssueActivityAfterIssueUpdate } from './activityRefresh'
 
-export function IssueDetailPage() {
-  const { projectId, issueId } = useParams()
-  const queryClient = useQueryClient()
-  const issueQuery = useQuery({
-    queryKey: ['issue', issueId],
-    queryFn: () => getIssue(issueId!),
-    enabled: Boolean(issueId),
-  })
+import { ApiError } from '../../api/ApiError'
+import { AuthContext } from '../../auth/authContextValue'
+import { WorkError } from '../../components/WorkError'
+import { IssuePriorityBadge, IssueStatusBadge, IssueTypeBadge } from './IssueBadges'
+import { issueDetailQuery } from './issueDetailQuery'
+import { MarkdownContent } from './MarkdownContent'
 
-  const issue = issueQuery.data
-  const effectiveProjectId = projectId ?? issue?.project_id
-  const projectQuery = useProject(effectiveProjectId)
-  const project = projectQuery.project
+export function IssueDetailPage() {
+  const { issueId = '', projectId } = useParams()
+  const { state } = useLocation()
+  const { data: issue, isPending, error, refetch } = useQuery(issueDetailQuery(issueId))
+  const projectPath = issue ? `/issues?project=${encodeURIComponent(issue.project_id)}` : '/issues'
+  const backlogPath = projectId ? `/projects/${encodeURIComponent(projectId)}/backlog` : undefined
+  const listPath = state?.listPath ?? backlogPath ?? projectPath
+
+  if (isPending) return <p className="work-panel work-state" role="status">Loading issue…</p>
+  if (!issue) {
+    const notFound = error instanceof ApiError && error.status === 404
+    return (
+      <>
+        <nav className="work-breadcrumb" aria-label="Breadcrumb"><Link to={listPath}>Back to issues</Link></nav>
+        <div className="work-heading"><h1>{notFound ? 'Issue not found' : 'Unable to load issue'}</h1></div>
+        {notFound && <p className="work-panel work-state">This issue could not be found.</p>}
+        {!notFound && <WorkError error={error} fallback="Try loading the issue again." retry={() => void refetch()} />}
+      </>
+    )
+  }
+
+  return <IssueDetail key={issue.id} issue={issue} listPath={listPath} projectPath={projectPath}
+    refreshError={error} retry={() => void refetch()} />
+}
+
+function IssueDetail({ issue, listPath, projectPath, refreshError, retry }: {
+  issue: Issue
+  listPath: string
+  projectPath: string
+  refreshError: Error | null
+  retry: () => void
+}) {
+  const auth = useContext(AuthContext)
+  const queryClient = useQueryClient()
+  const issueId = issue.id
+  const issueLinks = issue.issue_links ?? []
+  const projectId = issue.project_id
 
   const issuesQuery = useQuery({
-    queryKey: ['issues', { project: projectId }],
-    queryFn: () => getProjectIssues({ projectId: effectiveProjectId! }),
-    enabled: Boolean(effectiveProjectId),
+    queryKey: ['issues', { project: projectId, sprint: 'all' }],
+    queryFn: () => getProjectIssues({ projectId }),
   })
 
-  const [storyPoints, setStoryPoints] = useState('')
-  const [startDate, setStartDate] = useState('')
-  const [dueDate, setDueDate] = useState('')
-  const [selectedLabels, setSelectedLabels] = useState<string[]>([])
+  const [storyPoints, setStoryPoints] = useState(issue.story_points?.toString() ?? '')
+  const [startDate, setStartDate] = useState(issue.start_date ?? '')
+  const [dueDate, setDueDate] = useState(issue.due_date ?? '')
+  const [selectedLabels, setSelectedLabels] = useState(issue.labels)
   const [labelInput, setLabelInput] = useState('')
   const [subtaskTitle, setSubtaskTitle] = useState('')
   const [subtaskType, setSubtaskType] = useState<IssueType>('task')
@@ -52,21 +80,12 @@ export function IssueDetailPage() {
   const [createSubtaskOpen, setCreateSubtaskOpen] = useState(false)
   const assigneeResults = useUsers(assigneeSearch)
   const assignees = useAssigneeNames([
-    ...(issue?.assignee_id ? [issue.assignee_id] : []),
-    ...(issue?.subtasks.map((item) => item.assignee_id).filter((id): id is string => Boolean(id)) ?? []),
+    ...(issue.assignee_id ? [issue.assignee_id] : []),
+    ...issue.subtasks.map((item) => item.assignee_id).filter((id): id is string => Boolean(id)),
   ])
   const [linkedIssueId, setLinkedIssueId] = useState('')
   const [linkType, setLinkType] = useState<'blocks' | 'relates_to' | 'duplicates'>('relates_to')
-  const [error, setError] = useState('')
-
-  useEffect(() => {
-    if (!issue) return
-    setStoryPoints(issue.story_points?.toString() ?? '')
-    setStartDate(issue.start_date ?? '')
-    setDueDate(issue.due_date ?? '')
-    setSelectedLabels(issue.labels)
-    setLabelInput('')
-  }, [issue])
+  const [mutationError, setError] = useState('')
 
   const addLabel = (value: string) => {
     const label = value.trim().toLowerCase()
@@ -93,9 +112,11 @@ export function IssueDetailPage() {
   }
 
   const refreshIssue = async () => {
+    if (auth?.isAuthenticated) refreshIssueActivityAfterIssueUpdate(queryClient, issueId)
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: ['issue', issueId] }),
       queryClient.invalidateQueries({ queryKey: ['issues'] }),
+      queryClient.invalidateQueries({ queryKey: ['project-status-board', projectId] }),
     ])
   }
 
@@ -123,15 +144,19 @@ export function IssueDetailPage() {
         throw new Error('Labels must be between 1 and 30 characters.')
       }
 
-      return updateIssue(issueId!, {
+      return updateIssue(issueId, {
         story_points: points,
         start_date: startDate || null,
         due_date: dueDate || null,
         labels: normalizedLabels,
       })
     },
-    onSuccess: async () => {
-      if (issueId) refreshIssueActivityAfterIssueUpdate(queryClient, issueId)
+    onSuccess: async (updated) => {
+      setStoryPoints(updated.story_points?.toString() ?? '')
+      setStartDate(updated.start_date ?? '')
+      setDueDate(updated.due_date ?? '')
+      setSelectedLabels(updated.labels)
+      setLabelInput('')
       await refreshIssue()
     },
     onError: (err: Error) => setError(err.message),
@@ -141,7 +166,7 @@ export function IssueDetailPage() {
     mutationFn: () => {
       if (!linkedIssueId) throw new Error('Select an issue to link.')
       if (linkedIssueId === issueId) throw new Error('An issue cannot link to itself.')
-      return createIssueLink(issueId!, linkedIssueId, linkType)
+      return createIssueLink(issueId, linkedIssueId, linkType)
     },
     onSuccess: async () => {
       setLinkedIssueId('')
@@ -152,7 +177,7 @@ export function IssueDetailPage() {
   })
 
   const unlinkMutation = useMutation({
-    mutationFn: (linkedId: string) => deleteIssueLink(issueId!, linkedId),
+    mutationFn: (linkedId: string) => deleteIssueLink(issueId, linkedId),
     onSuccess: refreshIssue,
     onError: (err: Error) => setError(err.message),
   })
@@ -163,7 +188,6 @@ export function IssueDetailPage() {
         throw new Error('Subtask title is required.')
       }
 
-      if (!issue) throw new Error('Issue is not loaded.')
       return createIssue({
         project_id: issue.project_id,
         parent_id: issue.id,
@@ -186,266 +210,311 @@ export function IssueDetailPage() {
     onError: (err: Error) => setError(err.message),
   })
 
-  if (projectQuery.isPending || issueQuery.isPending) {
-    return <main className="workspace-page"><p>Loading issue...</p></main>
-  }
-
-  if (projectQuery.isError || issueQuery.isError || !project || !issue) {
-    return <main className="workspace-page"><p role="alert">Unable to load issue.</p></main>
-  }
-
   const availableLabels = [...new Set(
     (issuesQuery.data ?? []).flatMap((item) => item.labels),
   )]
 
+  const details = [
+    ['Assignee', assignees.nameOf(issue.assignee_id) ?? issue.assignee_id ?? 'Unassigned'],
+    ['Reporter', issue.reporter_id],
+    ['Start date', issue.start_date ?? '—'],
+    ['Due date', issue.due_date ?? '—'],
+    ['Story points', issue.story_points ?? '—'],
+    ['Created', new Date(issue.created_at).toLocaleString()],
+    ['Updated', new Date(issue.updated_at).toLocaleString()],
+  ]
+
   return (
-    <ProjectWorkspace project={project} view="backlog">
-      <section className="backlog-section">
-        <p>
-          <Link to={`/projects/${effectiveProjectId}/backlog`}>Backlog</Link>
-          {' / '}
-          {issue.key}
-        </p>
-
-        <h2>{issue.key}: {issue.title}</h2>
-        <p>{issue.description || 'No description provided.'}</p>
-
-        <h3>Advanced fields</h3>
-
-        <form onSubmit={(event) => {
-          event.preventDefault()
-          setError('')
-          updateMutation.mutate()
-        }}>
-          <div>
-            <label htmlFor="story-points">Story points</label>
-            <input
-              id="story-points"
-              type="number"
-              min="0"
-              max="9999.9"
-              step="0.1"
-              value={storyPoints}
-              onChange={(event) => setStoryPoints(event.target.value)}
-            />
-          </div>
-
-          <div>
-            <label htmlFor="start-date">Start date</label>
-            <input
-              id="start-date"
-              type="date"
-              value={startDate}
-              max={dueDate || undefined}
-              onChange={(event) => setStartDate(event.target.value)}
-            />
-          </div>
-
-          <div>
-            <label htmlFor="due-date">Due date</label>
-            <input
-              id="due-date"
-              type="date"
-              value={dueDate}
-              min={startDate || undefined}
-              onChange={(event) => setDueDate(event.target.value)}
-            />
-          </div>
-
-          <div className="issue-label-editor">
-            <label htmlFor="issue-label-input">Labels</label>
-            <div className="issue-label-chips">
-              {selectedLabels.map((label) => (
-                <span className="issue-label-chip" key={label}>
-                  {label}
-                  <button
-                    type="button"
-                    aria-label={`Remove label ${label}`}
-                    onClick={() => setSelectedLabels((current) => current.filter((item) => item !== label))}
-                  >
-                    ×
-                  </button>
-                </span>
-              ))}
-            </div>
-            <div className="issue-label-input-row">
-              <input
-                id="issue-label-input"
-                list="available-labels"
-                value={labelInput}
-                maxLength={30}
-                onChange={(event) => setLabelInput(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter' || event.key === ',') {
-                    event.preventDefault()
-                    addLabel(labelInput)
-                  }
-                }}
-                placeholder="Search or enter a label"
-              />
-              <button
-                type="button"
-                onClick={() => addLabel(labelInput)}
-                disabled={!labelInput.trim() || selectedLabels.length >= 10}
-              >
-                Add label
-              </button>
-            </div>
-            <datalist id="available-labels">
-              {availableLabels
-                .filter((label) => !selectedLabels.includes(label))
-                .map((label) => (
-                  <option key={label} value={label} />
-                ))}
-            </datalist>
-            <small>{selectedLabels.length}/10 labels. Each label can contain up to 30 characters.</small>
-          </div>
-
-          <button type="submit" disabled={updateMutation.isPending}>
-            {updateMutation.isPending ? 'Saving...' : 'Save changes'}
-          </button>
-        </form>
-
-        <h3>Related issues ({issue.issue_links.length})</h3>
-        {issue.issue_links.length > 0 ? (
-          <ul>
-            {issue.issue_links.map((linkedIssue) => (
-              <li key={linkedIssue.linked_issue_id}>
-                <strong>{linkedIssue.linked_issue_key}</strong>
-                {' — '}
-                {linkedIssue.linked_issue_title}
-                {' ('}{linkedIssue.link_type.replaceAll('_', ' ')}{') '}
-                <button
-                  type="button"
-                  onClick={() => unlinkMutation.mutate(linkedIssue.linked_issue_id)}
-                  disabled={unlinkMutation.isPending}
-                >
-                  Remove link
-                </button>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p>No related issues.</p>
-        )}
-
-        <form onSubmit={(event) => {
-          event.preventDefault()
-          setError('')
-          linkMutation.mutate()
-        }}>
-          <label htmlFor="linked-issue">Select issue</label>
-          <select
-            id="linked-issue"
-            value={linkedIssueId}
-            onChange={(event) => setLinkedIssueId(event.target.value)}
-          >
-            <option value="">Choose an issue</option>
-            {(issuesQuery.data ?? [])
-              .filter((item) => item.id !== issue.id)
-              .filter((item) => !issue.issue_links.some((link) => link.linked_issue_id === item.id))
-              .map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.key} — {item.title}
-                </option>
-              ))}
-          </select>
-
-          <label htmlFor="issue-link-type">Relationship</label>
-          <select
-            id="issue-link-type"
-            value={linkType}
-            onChange={(event) => setLinkType(event.target.value as typeof linkType)}
-          >
-            <option value="relates_to">Relates to</option>
-            <option value="blocks">Blocks</option>
-            <option value="duplicates">Duplicates</option>
-          </select>
-
-          <button type="submit" disabled={!linkedIssueId || linkMutation.isPending}>
-            {linkMutation.isPending ? 'Adding...' : 'Add related issue'}
-          </button>
-        </form>
-
-        <h3>Subtasks ({issue.subtasks.length})</h3>
-        {issue.subtasks.length ? (
-          <ul>
-            {issue.subtasks.map((subtask) => (
-              <li key={subtask.id}>
-                <strong>{subtask.key}</strong> — {subtask.title}
-                {' · '}{subtask.type} · {subtask.status} · {subtask.priority}
-                {' · '}{assignees.nameOf(subtask.assignee_id) ?? 'Unassigned'}
-              </li>
-            ))}
-          </ul>
-        ) : <p>No subtasks yet.</p>}
-
-        <button type="button" onClick={() => setCreateSubtaskOpen((open) => !open)}>
-          {createSubtaskOpen ? 'Cancel' : 'Add subtask'}
-        </button>
-        {createSubtaskOpen && (
-          <form onSubmit={(event) => {
-            event.preventDefault()
-            setError('')
-            subtaskMutation.mutate()
-          }}>
-            <label htmlFor="subtask-title">Summary</label>
-            <input
-              id="subtask-title"
-              required
-              value={subtaskTitle}
-              maxLength={200}
-              onChange={(event) => setSubtaskTitle(event.target.value)}
-              placeholder="Enter subtask title"
-            />
-            <label htmlFor="subtask-type">Type</label>
-            <select id="subtask-type" value={subtaskType}
-              onChange={(event) => setSubtaskType(event.target.value as IssueType)}>
-              <option value="task">Task</option>
-              <option value="story">Story</option>
-              <option value="bug">Bug</option>
-            </select>
-            <label htmlFor="subtask-priority">Priority</label>
-            <select id="subtask-priority" value={subtaskPriority}
-              onChange={(event) => setSubtaskPriority(event.target.value as IssuePriority)}>
-              <option value="none">None</option>
-              <option value="low">Low</option>
-              <option value="medium">Medium</option>
-              <option value="high">High</option>
-            </select>
-            <label htmlFor="subtask-assignee">Assignee</label>
-            <input id="subtask-assignee" value={assigneeSearch}
-              onChange={(event) => {
-                setAssigneeSearch(event.target.value)
-                setSubtaskAssigneeId(null)
-              }} placeholder="Search active users" autoComplete="off" />
-            {assigneeSearch.trim().length >= 2 && assigneeResults.data && (
-              <ul role="listbox" aria-label="Assignee users">
-                {assigneeResults.data.map((candidate) => (
-                  <li key={candidate.id}>
-                    <button type="button" role="option"
-                      aria-selected={subtaskAssigneeId === candidate.id}
-                      onClick={() => {
-                        setSubtaskAssigneeId(candidate.id)
-                        setAssigneeSearch(candidate.display_name || candidate.username)
-                      }}>
-                      {candidate.display_name || candidate.username} (@{candidate.username})
-                    </button>
+    <>
+      <nav aria-label="Issue navigation" className="work-breadcrumb">
+        <Link to={listPath}>Back to issues</Link>
+        <span aria-hidden="true">/</span>
+        <Link to={projectPath}>Project {issue.key.split('-')[0]}</Link>
+        <span aria-hidden="true">/</span>
+        <span aria-current="page">{issue.key}</span>
+      </nav>
+      <div className="work-heading">
+        <div className="work-detail-title">
+          <IssueTypeBadge type={issue.type} />
+          <h1>{issue.title}</h1>
+        </div>
+        <Link className="work-primary" to={`/issues/${encodeURIComponent(issue.id)}/edit`} state={{ listPath }}>Edit issue</Link>
+      </div>
+      {refreshError && <WorkError error={refreshError} fallback="Unable to refresh issue." retry={retry} />}
+      <div className="work-detail">
+        <div className="work-detail-main">
+          <section className="work-panel">
+            <h2>Description</h2>
+            {issue.description
+              ? <div className="work-description"><MarkdownContent source={issue.description} /></div>
+              : <p className="work-muted">No description.</p>}
+          </section>
+          {issue.parent_id && (
+            <section className="work-panel">
+              <h2>Parent issue</h2>
+              <Link to={`/issues/${issue.parent_id}`} state={{ listPath }}>{issue.parent_key ?? issue.parent_id}</Link>
+            </section>
+          )}
+          <section className="work-panel">
+            <h2>Subtasks</h2>
+            {issue.subtasks.length === 0 ? <p className="work-muted">No subtasks.</p> : (
+              <ul className="work-rows">
+                {issue.subtasks.map((subtask) => (
+                  <li key={subtask.id}>
+                    <Link to={`/issues/${subtask.id}`} state={{ listPath }}>{subtask.key} {subtask.title}</Link>
+                    <IssueTypeBadge type={subtask.type} />
+                    <IssueStatusBadge status={subtask.status} />
+                    {subtask.priority && <IssuePriorityBadge priority={subtask.priority} />}
+                    <span>{assignees.nameOf(subtask.assignee_id) ?? subtask.assignee_id ?? 'Unassigned'}</span>
                   </li>
                 ))}
               </ul>
             )}
-            <button type="submit" disabled={!subtaskTitle.trim() || subtaskMutation.isPending}>
-              {subtaskMutation.isPending ? 'Creating...' : 'Create subtask'}
+            <button type="button" onClick={() => setCreateSubtaskOpen((open) => !open)}>
+              {createSubtaskOpen ? 'Cancel' : 'Add subtask'}
             </button>
-          </form>
-        )}
+            {createSubtaskOpen && (
+              <form className="work-form work-editor-stack" onSubmit={(event) => {
+                event.preventDefault()
+                setError('')
+                subtaskMutation.mutate()
+              }}>
+                <label htmlFor="subtask-title">Summary</label>
+                <input
+                  id="subtask-title"
+                  required
+                  value={subtaskTitle}
+                  maxLength={200}
+                  onChange={(event) => setSubtaskTitle(event.target.value)}
+                  placeholder="Enter subtask title"
+                />
+                <label htmlFor="subtask-type">Type</label>
+                <select id="subtask-type" value={subtaskType}
+                  onChange={(event) => setSubtaskType(event.target.value as IssueType)}>
+                  <option value="task">Task</option>
+                  <option value="story">Story</option>
+                  <option value="bug">Bug</option>
+                </select>
+                <label htmlFor="subtask-priority">Priority</label>
+                <select id="subtask-priority" value={subtaskPriority}
+                  onChange={(event) => setSubtaskPriority(event.target.value as IssuePriority)}>
+                  <option value="none">None</option>
+                  <option value="low">Low</option>
+                  <option value="medium">Medium</option>
+                  <option value="high">High</option>
+                </select>
+                <label htmlFor="subtask-assignee">Assignee</label>
+                <input id="subtask-assignee" value={assigneeSearch}
+                  onChange={(event) => {
+                    setAssigneeSearch(event.target.value)
+                    setSubtaskAssigneeId(null)
+                  }} placeholder="Search active users" autoComplete="off" />
+                {assigneeSearch.trim().length >= 2 && assigneeResults.data && (
+                  <ul role="listbox" aria-label="Assignee users">
+                    {assigneeResults.data.map((candidate) => (
+                      <li key={candidate.id}>
+                        <button type="button" role="option"
+                          aria-selected={subtaskAssigneeId === candidate.id}
+                          onClick={() => {
+                            setSubtaskAssigneeId(candidate.id)
+                            setAssigneeSearch(candidate.display_name || candidate.username)
+                          }}>
+                          {candidate.display_name || candidate.username} (@{candidate.username})
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                <button type="submit" disabled={!subtaskTitle.trim() || subtaskMutation.isPending}>
+                  {subtaskMutation.isPending ? 'Creating...' : 'Create subtask'}
+                </button>
+              </form>
+            )}
+          </section>
+          <section className="work-panel">
+            <h2>Advanced fields</h2>
 
-        {error && <p role="alert">{error}</p>}
-        {updateMutation.isSuccess && <p role="status">Issue updated successfully.</p>}
-        {subtaskMutation.isSuccess && <p role="status">Subtask created successfully.</p>}
-      </section>
-      <ActivityTimeline issueId={issue.id} />
-    </ProjectWorkspace>
+            <form className="work-form work-editor-stack" onSubmit={(event) => {
+              event.preventDefault()
+              setError('')
+              updateMutation.mutate()
+            }}>
+              <div>
+                <label htmlFor="story-points">Story points</label>
+                <input
+                  id="story-points"
+                  type="number"
+                  min="0"
+                  max="9999.9"
+                  step="0.1"
+                  value={storyPoints}
+                  onChange={(event) => setStoryPoints(event.target.value)}
+                />
+              </div>
+
+              <div>
+                <label htmlFor="start-date">Start date</label>
+                <input
+                  id="start-date"
+                  type="date"
+                  value={startDate}
+                  max={dueDate || undefined}
+                  onChange={(event) => setStartDate(event.target.value)}
+                />
+              </div>
+
+              <div>
+                <label htmlFor="due-date">Due date</label>
+                <input
+                  id="due-date"
+                  type="date"
+                  value={dueDate}
+                  min={startDate || undefined}
+                  onChange={(event) => setDueDate(event.target.value)}
+                />
+              </div>
+
+              <div className="issue-label-editor">
+                <label htmlFor="issue-label-input">Labels</label>
+                <div className="issue-label-chips">
+                  {selectedLabels.map((label) => (
+                    <span className="issue-label-chip" key={label}>
+                      {label}
+                      <button
+                        type="button"
+                        aria-label={`Remove label ${label}`}
+                        onClick={() => setSelectedLabels((current) => current.filter((item) => item !== label))}
+                      >
+                        ×
+                      </button>
+                    </span>
+                  ))}
+                </div>
+                <div className="issue-label-input-row">
+                  <input
+                    id="issue-label-input"
+                    list="available-labels"
+                    value={labelInput}
+                    maxLength={30}
+                    onChange={(event) => setLabelInput(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter' || event.key === ',') {
+                        event.preventDefault()
+                        addLabel(labelInput)
+                      }
+                    }}
+                    placeholder="Search or enter a label"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => addLabel(labelInput)}
+                    disabled={!labelInput.trim() || selectedLabels.length >= 10}
+                  >
+                    Add label
+                  </button>
+                </div>
+                <datalist id="available-labels">
+                  {availableLabels
+                    .filter((label) => !selectedLabels.includes(label))
+                    .map((label) => (
+                      <option key={label} value={label} />
+                    ))}
+                </datalist>
+                <small>{selectedLabels.length}/10 labels. Each label can contain up to 30 characters.</small>
+              </div>
+
+              <button className="work-primary" type="submit" disabled={updateMutation.isPending}>
+                {updateMutation.isPending ? 'Saving...' : 'Save changes'}
+              </button>
+            </form>
+          </section>
+          <section className="work-panel">
+            <h2>Related issues ({issueLinks.length})</h2>
+            {issueLinks.length > 0 ? (
+              <ul>
+                {issueLinks.map((linkedIssue) => (
+                  <li key={linkedIssue.linked_issue_id}>
+                    <Link to={`/issues/${encodeURIComponent(linkedIssue.linked_issue_id)}`} state={{ listPath }}>{linkedIssue.linked_issue_key}</Link>
+                    {' — '}
+                    {linkedIssue.linked_issue_title}
+                    {' ('}{linkedIssue.link_type.replaceAll('_', ' ')}{') '}
+                    <button
+                      type="button"
+                      onClick={() => unlinkMutation.mutate(linkedIssue.linked_issue_id)}
+                      disabled={unlinkMutation.isPending}
+                    >
+                      Remove link
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p>No related issues.</p>
+            )}
+
+            <form className="work-form work-editor-stack" onSubmit={(event) => {
+              event.preventDefault()
+              setError('')
+              linkMutation.mutate()
+            }}>
+              <label htmlFor="linked-issue">Select issue</label>
+              <select
+                id="linked-issue"
+                value={linkedIssueId}
+                onChange={(event) => setLinkedIssueId(event.target.value)}
+              >
+                <option value="">Choose an issue</option>
+                {(issuesQuery.data ?? [])
+                  .filter((item) => item.id !== issue.id)
+                  .filter((item) => !issueLinks.some((link) => link.linked_issue_id === item.id))
+                  .map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.key} — {item.title}
+                    </option>
+                  ))}
+              </select>
+
+              <label htmlFor="issue-link-type">Relationship</label>
+              <select
+                id="issue-link-type"
+                value={linkType}
+                onChange={(event) => setLinkType(event.target.value as typeof linkType)}
+              >
+                <option value="relates_to">Relates to</option>
+                <option value="blocks">Blocks</option>
+                <option value="duplicates">Duplicates</option>
+              </select>
+
+              <button type="submit" disabled={!linkedIssueId || linkMutation.isPending}>
+                {linkMutation.isPending ? 'Adding...' : 'Add related issue'}
+              </button>
+            </form>
+            {issuesQuery.isError && (
+              <WorkError error={issuesQuery.error} fallback="Unable to load related issue choices." retry={() => void issuesQuery.refetch()} />
+            )}
+          </section>
+          {mutationError && <p className="work-error" role="alert">{mutationError}</p>}
+          {updateMutation.isSuccess && <p role="status">Issue updated successfully.</p>}
+          {subtaskMutation.isSuccess && <p role="status">Subtask created successfully.</p>}
+          {auth?.isAuthenticated && <ActivityTimeline issueId={issue.id} />}
+        </div>
+        <section className="work-panel work-detail-metadata" aria-labelledby="issue-details-title">
+          <h2 id="issue-details-title">Details</h2>
+          <dl>
+            <div><dt>Status</dt><dd><IssueStatusBadge status={issue.status} /></dd></div>
+            <div><dt>Priority</dt><dd><IssuePriorityBadge priority={issue.priority} /></dd></div>
+            <div>
+              <dt>Labels</dt>
+              <dd>{issue.labels.length ? (
+                <ul className="work-detail-labels">{issue.labels.map((label, index) => <li key={`${index}-${label}`}>{label}</li>)}</ul>
+              ) : 'None'}</dd>
+            </div>
+            {details.map(([label, value]) => (
+              <div key={label}><dt>{label}</dt><dd>{value}</dd></div>
+            ))}
+          </dl>
+        </section>
+      </div>
+    </>
   )
 }

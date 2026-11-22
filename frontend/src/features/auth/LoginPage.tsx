@@ -19,8 +19,8 @@ export function LoginPage() {
   const [error, setError] = useState('')
 
   const from = (
-    location.state as { from?: { pathname?: string } } | null
-  )?.from?.pathname
+    location.state as { from?: { pathname?: string; search?: string } } | null
+  )?.from
 
   async function handleSubmit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -32,8 +32,8 @@ export function LoginPage() {
     try {
       await login({ email: email.trim(), password })
       navigate(
-        from && from.startsWith('/') && !from.startsWith('//')
-          ? from
+        from?.pathname?.startsWith('/') && !from.pathname.startsWith('//')
+          ? { pathname: from.pathname, search: from.search }
           : '/projects',
         { replace: true },
       )

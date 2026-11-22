@@ -64,4 +64,3 @@ def test_issue_events_match_json_contracts(db_session):
             format_checker=FormatChecker(),
         )
         validator.validate(events[event_type].payload)
-
