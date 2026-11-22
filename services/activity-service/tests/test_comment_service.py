@@ -1,4 +1,6 @@
+import json
 from datetime import UTC
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 from uuid import UUID, uuid4
@@ -12,6 +14,7 @@ from app.services.comment_service import (
     delete_comment,
     update_comment,
 )
+from jsonschema import Draft202012Validator, FormatChecker
 
 COMMENT_ID = UUID("22222222-2222-4222-8222-222222222222")
 
@@ -116,27 +119,18 @@ def test_publish_comment_added_publishes_event():
         actor_id=uuid4(),
         body="A comment",
     )
-    event = SimpleNamespace(
-        type="comment.added",
-        event_id=UUID("44444444-4444-4444-8444-444444444444"),
-        model_dump=lambda **kwargs: {
-            "type": "comment.added",
-            "event_id": "44444444-4444-4444-8444-444444444444",
-        },
-    )
     connection = MagicMock()
     channel = connection.channel.return_value
 
     with (
         patch.dict("os.environ", {"RABBITMQ_URL": "amqp://guest:guest@localhost/"}),
-        patch.object(comment_service, "build_event", return_value=event),
         patch.object(
             comment_service.pika,
             "BlockingConnection",
             return_value=connection,
         ),
     ):
-        comment_service.publish_comment_added(comment)
+        comment_service.publish_comment_added(comment, "TEST-1")
 
     channel.exchange_declare.assert_called_once_with(
         exchange="tracker.events",
@@ -150,6 +144,26 @@ def test_publish_comment_added_publishes_event():
     assert args["routing_key"] == "comment.added"
     assert args["mandatory"] is True
     assert connection.close.called
+    channel.confirm_delivery.assert_called_once_with()
+    event = json.loads(args["body"])
+    contract_path = Path(__file__).resolve().parents[3] / "contracts/events/comment.added.v1.json"
+    validator = Draft202012Validator(
+        json.loads(contract_path.read_text(encoding="utf-8")),
+        format_checker=FormatChecker(),
+    )
+    validator.validate(event)
+    assert event["payload"] == {
+        "author_id": str(comment.actor_id),
+        "issue_id": str(comment.issue_id),
+        "comment_id": str(comment.id),
+        "key": "TEST-1",
+        "body": comment.body,
+    }
+    assert args["properties"].message_id == event["event_id"]
+    for required in ("author_id", "key"):
+        invalid = {**event, "payload": event["payload"].copy()}
+        del invalid["payload"][required]
+        assert not validator.is_valid(invalid)
 
 
 def test_publish_comment_added_best_effort_swallows_failure():
@@ -160,4 +174,4 @@ def test_publish_comment_added_best_effort_swallows_failure():
         "publish_comment_added",
         side_effect=RuntimeError("RabbitMQ unavailable"),
     ):
-        comment_service.publish_comment_added_best_effort(comment)
+        comment_service.publish_comment_added_best_effort(comment, "TEST-1")

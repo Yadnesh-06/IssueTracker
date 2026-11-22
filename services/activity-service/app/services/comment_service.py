@@ -104,7 +104,7 @@ def delete_comment(
     session.commit()
 
 
-def publish_comment_added(comment: TimelineEntry) -> None:
+def publish_comment_added(comment: TimelineEntry, issue_key: str) -> None:
     rabbitmq_url = os.getenv("RABBITMQ_URL")
 
     if not rabbitmq_url:
@@ -115,7 +115,8 @@ def publish_comment_added(comment: TimelineEntry) -> None:
         payload={
             "comment_id": str(comment.id),
             "issue_id": str(comment.issue_id),
-            "actor_id": str(comment.actor_id),
+            "author_id": str(comment.actor_id),
+            "key": issue_key,
             "body": comment.body,
         },
     )
@@ -131,6 +132,7 @@ def publish_comment_added(comment: TimelineEntry) -> None:
             exchange_type="topic",
             durable=True,
         )
+        channel.confirm_delivery()
         channel.basic_publish(
             exchange=EXCHANGE_NAME,
             routing_key=event.type,
@@ -150,9 +152,9 @@ def publish_comment_added(comment: TimelineEntry) -> None:
             connection.close()
 
 
-def publish_comment_added_best_effort(comment: TimelineEntry) -> None:
+def publish_comment_added_best_effort(comment: TimelineEntry, issue_key: str) -> None:
     try:
-        publish_comment_added(comment)
+        publish_comment_added(comment, issue_key)
     except Exception:
         logger.exception(
             "Failed to publish comment.added event for comment %s",

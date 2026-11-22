@@ -12,7 +12,7 @@ class IssueServiceUnavailableError(Exception):
     """Raised when the Issue Service cannot validate an issue."""
 
 
-def validate_issue(issue_id: UUID, authorization: str) -> None:
+def validate_issue(issue_id: UUID, authorization: str) -> str:
     issue_url = os.getenv("ISSUE_INTERNAL_URL")
 
     if not issue_url:
@@ -38,10 +38,14 @@ def validate_issue(issue_id: UUID, authorization: str) -> None:
             response.status_code != 200
             or not isinstance(data, dict)
             or data.get("id") != str(issue_id)
+            or not isinstance(data.get("key"), str)
+            or not data["key"].strip()
         ):
             raise IssueServiceUnavailableError(
                 "Invalid response from Issue Service"
             )
+
+        return data["key"]
 
     except IssueNotFoundError:
         raise

@@ -33,9 +33,9 @@ from app.services.worklog_service import create_worklog
 router = APIRouter(tags=["Activity"])
 
 
-def require_issue_access(issue_id: UUID, authorization: str) -> None:
+def require_issue_access(issue_id: UUID, authorization: str) -> str:
     try:
-        validate_issue(issue_id, authorization)
+        return validate_issue(issue_id, authorization)
     except IssueNotFoundError as exc:
         raise HTTPException(
             status_code=404,
@@ -128,7 +128,7 @@ def add_issue_comment(
             },
         )
 
-    require_issue_access(issue_id, authorization)
+    issue_key = require_issue_access(issue_id, authorization)
 
     with SessionLocal() as session:
         comment = create_comment(
@@ -138,7 +138,7 @@ def add_issue_comment(
             body=payload.body,
         )
 
-    publish_comment_added_best_effort(comment)
+    publish_comment_added_best_effort(comment, issue_key)
 
     return comment
 

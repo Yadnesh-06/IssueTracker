@@ -1,11 +1,15 @@
 import os
+import subprocess
+import sys
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from threading import Event
 from time import sleep
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 from uuid import uuid4
 
+import pika
 import pytest
 from app import worker
 from app.database import Base
@@ -14,7 +18,7 @@ from app.repositories.processed_event_repository import claim_event
 from app.services.notification_recipient_service import (
     select_notification_recipients,
 )
-from common.events import build_event
+from common.events import EventEnvelope, build_event
 from sqlalchemy import create_engine, delete, select
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session
@@ -381,6 +385,71 @@ def test_real_worker_persists_notifications_without_duplicates(
                 )
             )
             cleanup.commit()
+
+
+def test_activity_comment_publish_and_broker_redelivery(test_engine, monkeypatch):
+    broker_url = os.getenv("TEST_COMMENT_RABBITMQ_URL")
+    if not broker_url:
+        pytest.skip("TEST_COMMENT_RABBITMQ_URL is not configured")
+    parameters = pika.URLParameters(broker_url)
+    if parameters.host != "127.0.0.1" or parameters.port <= 10000:
+        pytest.fail("Use an isolated RabbitMQ broker on a random loopback port")
+
+    issue_id, comment_id, author_id, watcher_id = (uuid4() for _ in range(4))
+    with Session(test_engine) as setup, setup.begin():
+        setup.add(Recipient(user_id=watcher_id, status="active"))
+        setup.add(Watcher(issue_id=issue_id, user_id=watcher_id))
+
+    monkeypatch.setattr(worker, "engine", test_engine)
+    activity_service = Path(__file__).resolve().parents[2] / "activity-service"
+    with pika.BlockingConnection(parameters) as connection:
+        channel = connection.channel()
+        channel.exchange_declare(exchange="tracker.events", exchange_type="topic", durable=True)
+        queue = channel.queue_declare("", exclusive=True).method.queue
+        channel.queue_bind(queue, "tracker.events", routing_key="comment.added")
+
+        subprocess.run(
+            [
+                sys.executable, "-c",
+                (
+                    "from types import SimpleNamespace\n"
+                    "from sys import argv\n"
+                    "from app.services.comment_service import publish_comment_added\n"
+                    "issue, comment, author = argv[1:]\n"
+                    "publish_comment_added(SimpleNamespace(issue_id=issue, id=comment, "
+                    "actor_id=author, body='Test comment'), 'TEST-87')"
+                ),
+                str(issue_id), str(comment_id), str(author_id),
+            ],
+            cwd=activity_service,
+            env={**os.environ, "RABBITMQ_URL": broker_url},
+            check=True,
+            timeout=15,
+        )
+        method, properties, body = channel.basic_get(queue)
+        assert method is not None
+        envelope = EventEnvelope.model_validate_json(body)
+        assert properties.message_id == str(envelope.event_id)
+
+        # Process and commit, then drop the channel before the broker gets the ACK.
+        unconfirmed = MagicMock()
+        worker.process_message(unconfirmed, method, properties, body)
+        unconfirmed.basic_ack.assert_called_once_with(delivery_tag=method.delivery_tag)
+        channel.close()
+
+        channel = connection.channel()
+        method, properties, body = channel.basic_get(queue)
+        assert method is not None and method.redelivered
+        worker.process_message(channel, method, properties, body)
+        assert channel.basic_get(queue)[0] is None
+
+    with Session(test_engine) as session:
+        notification = session.scalars(select(Notification).filter_by(issue_id=issue_id)).one()
+        assert notification.recipient_id == watcher_id
+        assert notification.actor_id == author_id
+        assert notification.issue_key == "TEST-87"
+        assert notification.data["comment_id"] == str(comment_id)
+        assert session.get(ProcessedEvent, envelope.event_id) is not None
 
 
 def test_private_notifications_filtered_before_limit_and_count(db_session, monkeypatch):
