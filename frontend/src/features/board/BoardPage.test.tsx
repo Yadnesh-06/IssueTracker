@@ -4,7 +4,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { getProjectIssues, rankIssue, updateIssueStatus } from '../../api/issues'
-import { getProjectSprints } from '../../api/sprints'
+import { completeSprint, getProjectSprints, startSprint } from '../../api/sprints'
 import { getProjects } from '../../api/projects'
 import { getUsersByIds } from '../../api/users'
 import { BacklogPage } from '../backlog/BacklogPage'
@@ -15,7 +15,9 @@ vi.mock('../../api/issues', () => ({
   rankIssue: vi.fn(),
   updateIssueStatus: vi.fn(),
 }))
-vi.mock('../../api/sprints', () => ({ getProjectSprints: vi.fn() }))
+vi.mock('../../api/sprints', () => ({
+  getProjectSprints: vi.fn(), startSprint: vi.fn(), completeSprint: vi.fn(),
+}))
 vi.mock('../../api/projects', () => ({ getProjects: vi.fn() }))
 vi.mock('../../api/users', () => ({ getUsersByIds: vi.fn() }))
 
@@ -124,6 +126,45 @@ describe('project board and backlog', () => {
     expect(screen.getByRole('heading', { name: 'Done' })).toBeInTheDocument()
     expect(await screen.findByText('Subtask of')).toBeInTheDocument()
     expect(screen.getByText('TEAM-1', { selector: 'strong' })).toBeInTheDocument()
+  })
+
+  it('starts a planned sprint and completes it using server-confirmed state', async () => {
+    const planned = { ...activeSprint, state: 'planned' as const }
+    const completed = { ...activeSprint, state: 'completed' as const }
+    vi.mocked(getProjectSprints).mockResolvedValue({ items: [planned] })
+    vi.mocked(startSprint).mockImplementationOnce(async () => {
+      vi.mocked(getProjectSprints).mockResolvedValue({ items: [activeSprint] })
+      return activeSprint
+    })
+    vi.mocked(completeSprint).mockImplementationOnce(async () => {
+      vi.mocked(getProjectSprints).mockResolvedValue({ items: [completed] })
+      vi.mocked(getProjectIssues).mockImplementation(async ({ sprint }) => sprint ? [] : [todoIssue])
+      return { sprint: completed, moved_issue_ids: [todoIssue.id] }
+    })
+    renderPage('board')
+    await screen.findByRole('option', { name: /November iteration.*planned/ })
+    fireEvent.change(screen.getByLabelText('Sprint'), { target: { value: planned.id } })
+    fireEvent.click(screen.getByRole('button', { name: 'Start Sprint' }))
+    const complete = await screen.findByRole('button', { name: 'Complete Sprint' })
+    await waitFor(() => expect(complete).toBeEnabled())
+    expect(startSprint).toHaveBeenCalledWith(planned.id)
+    fireEvent.click(complete)
+    expect(await screen.findByRole('option', { name: /November iteration.*completed/ })).toBeInTheDocument()
+    expect(await screen.findByText('No issues in this view yet.')).toBeInTheDocument()
+    expect(completeSprint).toHaveBeenCalledWith(activeSprint.id)
+  })
+
+  it.each(['start', 'complete'] as const)('shows a rejected sprint %s and retains the current state', async (action) => {
+    const sprint = { ...activeSprint, state: action === 'start' ? 'planned' as const : 'active' as const }
+    vi.mocked(getProjectSprints).mockResolvedValue({ items: [sprint] })
+    vi.mocked(action === 'start' ? startSprint : completeSprint).mockRejectedValueOnce(new Error('Transition rejected'))
+    renderPage('board')
+    await screen.findByRole('option', { name: /November iteration/ })
+    if (action === 'start') fireEvent.change(screen.getByLabelText('Sprint'), { target: { value: sprint.id } })
+    const button = screen.getByRole('button', { name: action === 'start' ? 'Start Sprint' : 'Complete Sprint' })
+    fireEvent.click(button)
+    expect(await screen.findByRole('alert')).toHaveTextContent('Transition rejected')
+    expect(button).toBeEnabled()
   })
 
   it('groups issue cards into assignee swimlanes when requested', async () => {

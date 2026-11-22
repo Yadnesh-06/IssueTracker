@@ -1,9 +1,9 @@
-import { useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useRef, useState, type DragEvent } from 'react'
 import { useParams } from 'react-router-dom'
 
 import { getProjectIssues, type IssueListItem, type IssueStatus } from '../../api/issues'
-import { getProjectSprints } from '../../api/sprints'
+import { completeSprint, getProjectSprints, startSprint, type Sprint } from '../../api/sprints'
 import { ProjectWorkspace } from '../projects/ProjectWorkspace'
 import { useAssigneeNames } from '../projects/useAssigneeNames'
 import { useProject } from '../projects/useProject'
@@ -40,8 +40,10 @@ export function BoardPage() {
   const { projectId } = useParams()
   const projectQuery = useProject(projectId)
   const project = projectQuery.project
+  const queryClient = useQueryClient()
+  const sprintKey = ['sprints', projectId]
   const sprintsQuery = useQuery({
-    queryKey: ['sprints', projectId],
+    queryKey: sprintKey,
     queryFn: () => getProjectSprints(projectId!),
     enabled: Boolean(project),
   })
@@ -50,6 +52,27 @@ export function BoardPage() {
   const [scope, setScope] = useState('active')
   const effectiveScope = scope === 'active' && !activeSprint ? 'all' : scope
   const sprintFilter = effectiveScope === 'all' ? undefined : effectiveScope
+  const selectedSprint = effectiveScope === 'active'
+    ? activeSprint
+    : sprints.find((sprint) => sprint.id === effectiveScope)
+  const lifecycle = useMutation({
+    mutationFn: async (sprint: Sprint) => sprint.state === 'planned'
+      ? startSprint(sprint.id)
+      : (await completeSprint(sprint.id)).sprint,
+    onSuccess: async (sprint) => {
+      await queryClient.cancelQueries({ queryKey: sprintKey })
+      queryClient.setQueryData<Awaited<ReturnType<typeof getProjectSprints>>>(sprintKey, (data) =>
+        data && { items: data.items.map((item) => item.id === sprint.id ? sprint : item) },
+      )
+      setScope(sprint.state === 'active' ? 'active' : sprint.id)
+    },
+    onSettled: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: sprintKey }),
+        queryClient.invalidateQueries({ queryKey: ['issues', { project: projectId }] }),
+      ])
+    },
+  })
   const allIssuesQuery = useQuery({
     queryKey: ['issues', { project: projectId, sprint: 'all' }],
     queryFn: () => getProjectIssues({ projectId: projectId! }),
@@ -168,7 +191,7 @@ export function BoardPage() {
         <div className="board-controls">
           <label className="board-control">
             <span>Sprint</span>
-            <select value={effectiveScope} onChange={(event) => setScope(event.target.value)}>
+            <select value={effectiveScope} disabled={lifecycle.isPending} onChange={(event) => setScope(event.target.value)}>
               <option value="all">All project issues</option>
               {activeSprint && <option value="active">Active sprint · {activeSprint.name}</option>}
               {sprints.filter((sprint) => sprint.id !== activeSprint?.id).map((sprint) => (
@@ -176,6 +199,14 @@ export function BoardPage() {
               ))}
             </select>
           </label>
+          {selectedSprint && !sprintsQuery.isError &&
+            (selectedSprint.state === 'active' || (selectedSprint.state === 'planned' && !activeSprint)) && (
+            <button className="work-secondary" type="button"
+              disabled={lifecycle.isPending || boardMove.isPending || rankMutation.isPending}
+              onClick={() => lifecycle.mutate(selectedSprint)}>
+              {selectedSprint.state === 'planned' ? 'Start Sprint' : 'Complete Sprint'}
+            </button>
+          )}
           <label className="board-control">
             <span>Group by</span>
             <select value={groupBy} onChange={(event) => setGroupBy(event.target.value as 'none' | 'assignee')}>
@@ -185,6 +216,10 @@ export function BoardPage() {
           </label>
         </div>
       </section>
+      {lifecycle.isPending && <p role="status">Updating sprint…</p>}
+      {lifecycle.isError && (
+        <div className="workspace-inline-error" role="alert">{lifecycle.error.message}</div>
+      )}
 
       {sprintsQuery.isError && (
         <div className="workspace-inline-error" role="alert">Sprint data couldn’t be loaded. Showing all project issues.</div>

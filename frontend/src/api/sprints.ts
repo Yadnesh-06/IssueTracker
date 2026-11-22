@@ -21,3 +21,11 @@ export function getProjectSprints(projectId: string): Promise<SprintListResponse
   const params = new URLSearchParams({ project: projectId })
   return apiFetch<SprintListResponse>(`/api/sprints?${params.toString()}`)
 }
+
+export function startSprint(id: string): Promise<Sprint> {
+  return apiFetch<Sprint>(`/api/sprints/${encodeURIComponent(id)}/start`, { method: 'POST' })
+}
+
+export function completeSprint(id: string): Promise<{ sprint: Sprint; moved_issue_ids: string[] }> {
+  return apiFetch(`/api/sprints/${encodeURIComponent(id)}/complete`, { method: 'POST' })
+}
