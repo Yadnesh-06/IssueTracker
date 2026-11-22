@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { ApiError } from '../../api/ApiError'
@@ -26,8 +26,9 @@ vi.mock('../../api/issues', async (importOriginal) => ({
   updateIssue: vi.fn(),
 }))
 
-function renderForm(path: string) {
+function renderForm(path: string, cachedIssue?: typeof issueFixture) {
   const client = new QueryClient()
+  if (cachedIssue) client.setQueryData(['issue', cachedIssue.id], cachedIssue)
   render(
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={[path]}>
@@ -112,6 +113,7 @@ it('populates current fields, sends only changes, and invalidates issue lists af
   fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
   expect(await screen.findByRole('alert')).toHaveTextContent('Could not save changes.')
   expect(screen.getByLabelText('Status')).toHaveValue('done')
+  vi.mocked(getIssue).mockResolvedValue({ ...child, status: 'done', due_date: null })
   fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
 
   const details = await screen.findByRole('region', { name: 'Details' })
@@ -128,6 +130,17 @@ it('returns to the detail without writing when the edit form is unchanged', asyn
   fireEvent.click(await screen.findByRole('button', { name: 'Save changes' }))
   expect(await screen.findByRole('heading', { name: 'Fix login' })).toBeInTheDocument()
   expect(updateIssue).not.toHaveBeenCalled()
+})
+
+it('does not expose a cached edit form while verifying a deleted issue', async () => {
+  let rejectLookup!: (error: Error) => void
+  vi.mocked(getIssue).mockReturnValueOnce(new Promise((_, reject) => { rejectLookup = reject }))
+  renderForm('/issues/issue-id/edit', issueFixture)
+  expect(screen.getByRole('status')).toHaveTextContent('Loading issue')
+  expect(screen.queryByDisplayValue(issueFixture.title)).toBeNull()
+  await act(async () => rejectLookup(new ApiError(404, 'ISSUE_NOT_FOUND', 'Issue not found')))
+  expect(await screen.findByRole('alert')).toHaveTextContent('Issue not found')
+  expect(screen.queryByDisplayValue(issueFixture.title)).toBeNull()
 })
 
 

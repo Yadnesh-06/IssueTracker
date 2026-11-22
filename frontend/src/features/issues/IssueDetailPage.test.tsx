@@ -1,21 +1,25 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { createIssue, getIssue, getProjectIssues, updateIssue } from '../../api/issues'
+import { createIssue, deleteIssue, getIssue, getProjectIssues, listIssues, updateIssue } from '../../api/issues'
 import { ApiError } from '../../api/ApiError'
+import { AuthContext, type AuthContextValue } from '../../auth/authContextValue'
 import { issueFixture } from './issueFixture'
 import type { IssueDetail } from '../../api/issues'
 import { IssueDetailPage } from './IssueDetailPage'
+import { IssueListPage } from './IssueListPage'
 
 vi.mock('../../api/issues', async (importOriginal) => ({
   ...await importOriginal<typeof import('../../api/issues')>(),
   createIssue: vi.fn(),
   createIssueLink: vi.fn(),
+  deleteIssue: vi.fn(),
   deleteIssueLink: vi.fn(),
   getIssue: vi.fn(),
   getProjectIssues: vi.fn(),
+  listIssues: vi.fn(),
   updateIssue: vi.fn(),
 }))
 vi.mock('../../hooks/useUsers', () => ({ useUsers: () => ({ data: [] }) }))
@@ -172,6 +176,161 @@ it('hides previously loaded details when the API denies access', async () => {
   expect(await screen.findByRole('heading', { name: 'Issue not found' })).toBeInTheDocument()
   expect(screen.queryByText(issue.title)).toBeNull()
   expect(screen.queryByRole('button', { name: 'Save changes' })).toBeNull()
+})
+
+it('does not expose cached details while a fresh issue lookup is pending', async () => {
+  let rejectLookup!: (error: Error) => void
+  vi.mocked(getIssue).mockReturnValueOnce(new Promise((_, reject) => { rejectLookup = reject }))
+  renderIssueDetails(issue.id, issue)
+
+  expect(screen.getByRole('status')).toHaveTextContent('Loading issue')
+  expect(screen.queryByText(issue.title)).toBeNull()
+  await act(async () => rejectLookup(new ApiError(404, 'ISSUE_NOT_FOUND', 'Issue not found')))
+  expect(await screen.findByRole('heading', { name: 'Issue not found' })).toBeInTheDocument()
+  expect(screen.queryByText(issue.title)).toBeNull()
+})
+
+describe('issue deletion', () => {
+  const auth: AuthContextValue = {
+    user: { id: 'user-1', username: 'reporter', email: null, display_name: null, status: 'active', created_at: '' },
+    isAuthenticated: true,
+    isLoading: false,
+    login: vi.fn(),
+    logout: vi.fn(),
+  }
+
+  function CurrentLocation() {
+    const location = useLocation()
+    return <p>Destination: {location.pathname}{location.search}</p>
+  }
+
+  function renderDeletion(user = auth.user) {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 60_000 } } })
+    client.setQueryData(['issues', { project: issue.project_id }], { items: [issue] })
+    client.setQueryData(['issues', { project: issue.project_id, sprint: 'none' }], [issue])
+    client.setQueryData(['issues', { project: issue.project_id, sprint: 'active' }], [issue])
+    client.setQueryData(['issue', 'linked-issue'], issue)
+    client.setQueryData(['project-status-board', issue.project_id], [issue])
+    render(
+      <QueryClientProvider client={client}>
+        <AuthContext.Provider value={{ ...auth, user }}>
+          <MemoryRouter initialEntries={[`/issues/${issue.id}`]}>
+            <Routes>
+              <Route path="/issues/:issueId" element={<IssueDetailPage />} />
+              <Route path="/issues" element={<CurrentLocation />} />
+            </Routes>
+          </MemoryRouter>
+        </AuthContext.Provider>
+      </QueryClientProvider>,
+    )
+    return client
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.mocked(getIssue).mockResolvedValue(issue)
+    vi.mocked(getProjectIssues).mockResolvedValue([])
+    vi.mocked(deleteIssue).mockResolvedValue(undefined)
+    Object.defineProperty(HTMLDialogElement.prototype, 'showModal', {
+      configurable: true,
+      value(this: HTMLDialogElement) { this.open = true },
+    })
+    Object.defineProperty(HTMLDialogElement.prototype, 'close', {
+      configurable: true,
+      value(this: HTMLDialogElement) { this.open = false },
+    })
+  })
+
+  afterEach(() => {
+    Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal')
+    Reflect.deleteProperty(HTMLDialogElement.prototype, 'close')
+  })
+
+  it('only shows the action to the reporter', async () => {
+    renderDeletion({ ...auth.user!, id: 'another-user' })
+    await screen.findByRole('heading', { name: issue.title })
+    expect(screen.queryByRole('button', { name: 'Delete Issue' })).toBeNull()
+    cleanup()
+    renderDeletion()
+    expect(await screen.findByRole('button', { name: 'Delete Issue' })).toBeInTheDocument()
+  })
+
+  it('confirms the key and permanent deletion, and cancel preserves the issue', async () => {
+    renderDeletion()
+    const trigger = await screen.findByRole('button', { name: 'Delete Issue' })
+    fireEvent.click(trigger)
+    const dialog = screen.getByRole('dialog', { name: 'Delete Issue' })
+    expect(dialog).toHaveAccessibleDescription(/Permanently delete DEMO-1/)
+    expect(within(dialog).getByText(/comments, worklogs, activity history/)).toBeInTheDocument()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(trigger).toHaveFocus()
+    expect(screen.getByRole('heading', { name: issue.title })).toBeInTheDocument()
+    expect(deleteIssue).not.toHaveBeenCalled()
+  })
+
+  it('prevents duplicate submissions and clears issue and planning caches on success', async () => {
+    let resolveDeletion!: () => void
+    vi.mocked(deleteIssue).mockReturnValueOnce(new Promise((resolve) => { resolveDeletion = resolve }))
+    const client = renderDeletion()
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete Issue' }))
+    const dialog = screen.getByRole('dialog', { name: 'Delete Issue' })
+    const form = within(dialog).getByRole('button', { name: 'Delete Issue' }).closest('form')!
+    fireEvent.submit(form)
+    fireEvent.submit(form)
+    await waitFor(() => expect(deleteIssue).toHaveBeenCalledTimes(1))
+    expect(within(dialog).getByRole('button', { name: 'Deleting…' })).toBeDisabled()
+    expect(within(dialog).getByRole('button', { name: 'Cancel' })).toBeDisabled()
+    await act(async () => resolveDeletion())
+    expect(await screen.findByText('Destination: /issues?project=project-1')).toBeInTheDocument()
+    expect(deleteIssue).toHaveBeenCalledWith(issue.id)
+    expect(client.getQueryData(['issue', issue.id])).toBeUndefined()
+    expect(client.getQueryData(['issues', { project: issue.project_id }])).toBeUndefined()
+    expect(client.getQueryData(['issues', { project: issue.project_id, sprint: 'none' }])).toBeUndefined()
+    expect(client.getQueryData(['issues', { project: issue.project_id, sprint: 'active' }])).toBeUndefined()
+    expect(client.getQueryState(['issue', 'linked-issue'])?.isInvalidated).toBe(true)
+    expect(client.getQueryState(['project-status-board', issue.project_id])?.isInvalidated).toBe(true)
+  })
+
+  it('reloads the project issue list without the deleted issue', async () => {
+    vi.mocked(listIssues).mockResolvedValue({ items: [], total: 0, limit: 20, offset: 0 })
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 60_000 } } })
+    client.setQueryData(['issues', {
+      project: issue.project_id, status: [], priority: [], type: [], q: '', limit: 20, offset: 0,
+    }], { items: [issue], total: 1, limit: 20, offset: 0 })
+    render(
+      <QueryClientProvider client={client}>
+        <AuthContext.Provider value={auth}>
+          <MemoryRouter initialEntries={[`/issues/${issue.id}`]}>
+            <Routes>
+              <Route path="/issues/:issueId" element={<IssueDetailPage />} />
+              <Route path="/issues" element={<IssueListPage />} />
+            </Routes>
+          </MemoryRouter>
+        </AuthContext.Provider>
+      </QueryClientProvider>,
+    )
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete Issue' }))
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete Issue' }))
+    expect(await screen.findByRole('heading', { name: 'No issues found.' })).toBeInTheDocument()
+    expect(screen.queryByText(issue.title)).toBeNull()
+    expect(listIssues).toHaveBeenCalledWith(expect.objectContaining({ project: issue.project_id }), expect.any(AbortSignal))
+  })
+
+  it.each([
+    [new ApiError(403, 'NOT_REPORTER', 'Forbidden'), 'Only the issue reporter can delete this issue.'],
+    [new ApiError(409, 'HAS_SUBTASKS', 'Conflict'), 'Issues with subtasks cannot be deleted.'],
+    [new Error('Network failed'), 'Unable to delete the issue. Please try again.'],
+  ])('shows a useful error when deletion fails', async (error, message) => {
+    vi.mocked(deleteIssue).mockRejectedValueOnce(error)
+    renderDeletion()
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete Issue' }))
+    const dialog = screen.getByRole('dialog', { name: 'Delete Issue' })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete Issue' }))
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(message)
+    expect(screen.getByRole('heading', { name: issue.title })).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: 'Delete Issue' })).toBeEnabled()
+  })
 })
 
 

@@ -106,6 +106,10 @@ export function getIssue(id: string, signal?: AbortSignal) {
   return apiFetch<IssueDetail>(`/api/issues/${encodeURIComponent(id)}`, { signal })
 }
 
+export function deleteIssue(id: string) {
+  return apiFetch<void>(`/api/issues/${encodeURIComponent(id)}`, { method: 'DELETE' })
+}
+
 export function updateIssue(id: string, data: IssuePatch, signal?: AbortSignal) {
   return apiFetch<IssueDetail>(`/api/issues/${encodeURIComponent(id)}`, {
     method: 'PATCH',

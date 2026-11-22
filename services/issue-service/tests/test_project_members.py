@@ -123,6 +123,67 @@ def test_private_resources_follow_membership(client, membership_context, monkeyp
     assert_hidden()
 
 
+def test_delete_issue_requires_reporter_membership_and_hides_deleted_issue(
+    client, membership_context, monkeypatch
+):
+    login, path, admin, member, outsider = membership_context
+    project_id = path.split("/")[-2]
+    monkeypatch.setattr(projects, "validate_active_user", lambda _: True)
+    assert client.post(path, json={"user_id": str(member)}).status_code == 201
+    login(member)
+    issue = client.post(
+        "/api/issues",
+        json={
+            "project_id": project_id,
+            "type": "task",
+            "title": "Reporter issue",
+            "description": "Details",
+            "priority": "low",
+        },
+    )
+    assert issue.status_code == 201
+    issue_id = issue.json()["id"]
+
+    login(outsider)
+    assert client.delete(f"/api/issues/{issue_id}").status_code == 404
+    login(admin)
+    assert client.delete(f"/api/issues/{issue_id}").status_code == 403
+    assert client.get(f"/api/issues/{issue_id}").status_code == 200
+    assert client.delete(f"{path}/{member}").status_code == 204
+    login(member)
+    assert client.delete(f"/api/issues/{issue_id}").status_code == 404
+    login(admin)
+    assert client.post(path, json={"user_id": str(member)}).status_code == 201
+    login(member)
+    assert client.delete(f"/api/issues/{issue_id}").status_code == 204
+    assert client.get(f"/api/issues/{issue_id}").status_code == 404
+    assert client.get(f"/internal/issues/{issue_id}").status_code == 404
+    assert client.post("/internal/issues/accessible", json=[issue_id]).json() == []
+    assert client.get(f"/api/issues?project={project_id}").json()["total"] == 0
+
+
+def test_reporter_cannot_delete_issue_with_subtasks(client, membership_context):
+    _, path, _, _, _ = membership_context
+    project_id = path.split("/")[-2]
+    data = {
+        "project_id": project_id,
+        "type": "task",
+        "title": "Parent",
+        "description": "Details",
+        "priority": "low",
+    }
+    parent = client.post("/api/issues", json=data)
+    assert parent.status_code == 201
+    parent_id = parent.json()["id"]
+    child = client.post("/api/issues", json={**data, "title": "Child", "parent_id": parent_id})
+    assert child.status_code == 201
+    response = client.delete(f"/api/issues/{parent_id}")
+    assert response.status_code == 409
+    assert response.json()["code"] == "HAS_SUBTASKS"
+    assert client.get(f"/api/issues/{parent_id}").status_code == 200
+    assert client.get(f"/api/issues/{child.json()['id']}").status_code == 200
+
+
 def test_create_unassigned_child_and_reject_inactive_member(
     client, membership_context, monkeypatch
 ):

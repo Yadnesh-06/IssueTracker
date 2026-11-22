@@ -1,11 +1,17 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { apiFetch } from './client'
-import { updateIssueDates, updateIssueStoryPoints } from './issues'
+import { deleteIssue, updateIssueDates, updateIssueStoryPoints } from './issues'
 
 vi.mock('./client', () => ({
   apiFetch: vi.fn(),
 }))
+
+it('deletes an issue using an encoded identifier', async () => {
+  vi.mocked(apiFetch).mockResolvedValueOnce(undefined)
+  await deleteIssue('issue/1')
+  expect(apiFetch).toHaveBeenCalledWith('/api/issues/issue%2F1', { method: 'DELETE' })
+})
 
 describe('updateIssueStoryPoints', () => {
   beforeEach(() => {

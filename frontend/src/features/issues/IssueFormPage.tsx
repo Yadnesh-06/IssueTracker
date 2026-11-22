@@ -1,4 +1,3 @@
-import { ApiError } from '../../api/ApiError'
 import { useState, type SubmitEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useLocation, useNavigate, useOutletContext, useParams } from 'react-router-dom'
@@ -233,9 +232,9 @@ export function CreateIssuePage() {
 export function EditIssuePage() {
   const { issueId = '' } = useParams()
   const { state } = useLocation()
-  const { data: issue, isPending, error, refetch } = useQuery(issueDetailQuery(issueId))
-  if (isPending) return <p className="work-panel work-state" role="status">Loading issue…</p>
-  if (!issue || (error instanceof ApiError && error.status === 404)) return (
+  const { data: issue, isFetchedAfterMount, error, refetch } = useQuery(issueDetailQuery(issueId))
+  if (!isFetchedAfterMount && !error) return <p className="work-panel work-state" role="status">Loading issue…</p>
+  if (!issue || error) return (
     <>
       <Link to={state?.listPath ?? '/issues'}>Back to issues</Link>
       <WorkError error={error} fallback="Unable to load the issue." retry={() => void refetch()} />

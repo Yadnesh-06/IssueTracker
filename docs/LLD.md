@@ -550,7 +550,7 @@ Notification types: `assigned`, `status_changed`, `comment`, `mention`.
 | `POST /api/notifications/{id}/read` | — | 204 (404 if not the caller's) |
 | `POST /api/notifications/read-all` | — | 204 |
 
-**Assumption:** watch and unwatch don't check that the issue exists. A watcher row for a deleted issue is removed when `issue.deleted` arrives.
+Watch and unwatch validate issue access. The notification worker currently ignores `issue.deleted`: watcher and notification rows remain stored, although notification APIs filter out inaccessible issues. Follow-up: decide the retention and cleanup policy for these rows.
 
 #### 3.4.3 Worker (`python -m app.worker`)
 Consumes `notification.events`. Each message runs in one transaction: first `INSERT INTO processed_events ... ON CONFLICT DO NOTHING`. If the event was already processed, the handler skips it and acks. Otherwise it applies the handler and commits.
@@ -561,7 +561,7 @@ Consumes `notification.events`. Each message runs in one transaction: first `INS
 | `user.deleted` | Set `status = deleted`, `email = NULL`, `display_name = NULL`. |
 | `issue.created` | Add the reporter and the assignee (if any) as watchers (`ON CONFLICT DO NOTHING`). |
 | `issue.updated` | If `assignee_id` changed to a user: add them as a watcher and notify them (`assigned`). If `status` changed: notify all watchers (`status_changed`). |
-| `issue.deleted` | Delete that issue's watchers. |
+| `issue.deleted` | Ignored; existing watcher and notification rows remain stored. |
 | `comment.added` | Notify watchers (`comment`) and mentioned users (`mention`). |
 
 **Fan-out rules**, in `build_recipients(event) -> dict[user_id, type]`:
