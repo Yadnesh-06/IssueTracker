@@ -19,9 +19,12 @@ from app.services.auth_client import AuthServiceUnavailableError
 from app.services.issue_service import (
     InvalidAssigneeError,
     InvalidIssueUpdateError,
+    IssueHasSubtasksError,
+    IssueNotReporterError,
     ParentIssueNotFoundError,
     ProjectNotFoundError,
     create_issue,
+    delete_issue,
     get_issue_details,
     update_issue,
 )
@@ -93,6 +96,10 @@ def test_create_issue_success(setup_issue_creation):
 
     commit.assert_called_once()
     add_event.assert_called_once()
+    outbox_event = add_event.call_args.args[1]
+    assert outbox_event.type == "issue.created"
+    assert outbox_event.payload["type"] == "issue.created"
+    assert outbox_event.payload["payload"]["actor_id"] == str(reporter_id)
 
 
 def test_create_issue_allocates_sequential_numbers(
@@ -187,6 +194,34 @@ def test_create_issue_rolls_back_when_auth_unavailable(
     rollback.assert_called_once()
 
 
+def test_create_issue_rolls_back_when_outbox_insert_fails(
+    setup_issue_creation,
+):
+    db, data, reporter_id, _ = setup_issue_creation
+
+    with (
+        patch(
+            "app.services.issue_service.allocate_issue_number",
+            return_value=("TEST", 1),
+        ),
+        patch(
+            "app.services.issue_service.add_issue",
+            side_effect=lambda session, issue: setattr(issue, "id", uuid4()),
+        ),
+        patch(
+            "app.services.issue_service.add_outbox_event",
+            side_effect=RuntimeError("outbox write failed"),
+        ),
+        patch.object(db, "rollback") as rollback,
+        patch.object(db, "commit") as commit,
+        pytest.raises(RuntimeError, match="outbox write failed"),
+    ):
+        create_issue(db, data, reporter_id)
+
+    rollback.assert_called_once()
+    commit.assert_not_called()
+
+
 def test_get_issue_details_includes_parent_key_and_subtasks():
     now = datetime.now(UTC)
     parent_id = uuid4()
@@ -216,6 +251,7 @@ def test_get_issue_details_includes_parent_key_and_subtasks():
         key="TEST-3",
         title="Nested detail",
         status=IssueStatus.TODO,
+        priority=IssuePriority.MEDIUM,
         assignee_id=None,
         type=IssueType.TASK,
     )
@@ -229,6 +265,10 @@ def test_get_issue_details_includes_parent_key_and_subtasks():
         patch(
             "app.services.issue_service.get_issue_subtasks",
             return_value=[subtask],
+        ),
+        patch(
+            "app.services.issue_service.get_issue_links",
+            return_value=[],
         ),
     ):
         details = get_issue_details(db, issue.id)
@@ -470,3 +510,197 @@ def test_update_issue_rejects_invalid_assignee_without_persisting(
         .count()
         == 0
     )
+
+
+def test_delete_issue_writes_event_and_deletes_atomically(db_session):
+    issue = create_persisted_issue(db_session)
+    issue_id = issue.id
+    project_id = issue.project_id
+    issue_key = issue.key
+    actor_id = issue.reporter_id
+
+    delete_issue(
+        db_session,
+        issue_id,
+        actor_id=actor_id,
+        request_id="delete-request",
+    )
+
+    db_session.expire_all()
+    assert db_session.get(Issue, issue_id) is None
+    event = db_session.query(OutboxEvent).filter_by(type="issue.deleted").one()
+    assert event.payload["event_id"] == str(event.event_id)
+    assert event.payload["type"] == "issue.deleted"
+    assert event.payload["payload"] == {
+        "issue_id": str(issue_id),
+        "project_id": str(project_id),
+        "key": issue_key,
+        "actor_id": str(actor_id),
+    }
+    assert event.payload["meta"]["request_id"] == "delete-request"
+    assert event.published_at is None
+
+
+def test_delete_issue_rejects_non_reporter_without_writing_event(db_session):
+    issue = create_persisted_issue(db_session)
+
+    with pytest.raises(IssueNotReporterError):
+        delete_issue(db_session, issue.id, actor_id=uuid4())
+
+    db_session.expire_all()
+    assert db_session.get(Issue, issue.id) is not None
+    assert db_session.query(OutboxEvent).filter_by(type="issue.deleted").count() == 0
+
+
+def test_delete_issue_rejects_parent_with_subtasks(db_session):
+    parent = create_persisted_issue(db_session)
+    child = Issue(
+        project_id=parent.project_id,
+        number=2,
+        key=f"{parent.key.rsplit('-', 1)[0]}-2",
+        type=IssueType.TASK,
+        title="Subtask",
+        status=IssueStatus.TODO,
+        priority=IssuePriority.NONE,
+        reporter_id=parent.reporter_id,
+        parent_id=parent.id,
+        rank="a1",
+    )
+    db_session.add(child)
+    db_session.flush()
+
+    with pytest.raises(IssueHasSubtasksError):
+        delete_issue(db_session, parent.id, actor_id=parent.reporter_id)
+
+    db_session.expire_all()
+    assert db_session.get(Issue, parent.id) is not None
+    assert db_session.query(OutboxEvent).filter_by(type="issue.deleted").count() == 0
+
+
+def test_delete_issue_rolls_back_when_outbox_insert_fails(db_session):
+    issue = create_persisted_issue(db_session)
+
+    with (
+        patch(
+            "app.services.issue_service.add_outbox_event",
+            side_effect=RuntimeError("outbox write failed"),
+        ),
+        pytest.raises(RuntimeError, match="outbox write failed"),
+    ):
+        delete_issue(db_session, issue.id, actor_id=issue.reporter_id)
+
+    db_session.expire_all()
+    assert db_session.get(Issue, issue.id) is not None
+    assert db_session.query(OutboxEvent).filter_by(type="issue.deleted").count() == 0
+
+
+def test_create_issue_link_stores_sorted_uuids(db_session):
+    from app.models import IssueLink, IssueLinkType
+    from app.services.issue_service import create_issue_link
+
+    project = Project(
+        key="P" + "".join(chr(ord("A") + int(char, 16)) for char in uuid4().hex[:6]),
+        name="Issue Link Test",
+        issue_counter=2,
+    )
+    db_session.add(project)
+    db_session.flush()
+
+    first = Issue(
+        project_id=project.id,
+        number=1,
+        key=f"{project.key}-1",
+        type=IssueType.TASK,
+        title="First issue",
+        status=IssueStatus.TODO,
+        priority=IssuePriority.NONE,
+        reporter_id=uuid4(),
+        rank="a0",
+    )
+    second = Issue(
+        project_id=project.id,
+        number=2,
+        key=f"{project.key}-2",
+        type=IssueType.TASK,
+        title="Second issue",
+        status=IssueStatus.TODO,
+        priority=IssuePriority.NONE,
+        reporter_id=uuid4(),
+        rank="a1",
+    )
+    db_session.add_all([first, second])
+    db_session.flush()
+
+    create_issue_link(
+        db_session,
+        second.id,
+        first.id,
+        IssueLinkType.RELATES_TO,
+    )
+
+    link = db_session.query(IssueLink).one()
+
+    assert link.issue_id == min(first.id, second.id)
+    assert link.linked_issue_id == max(first.id, second.id)
+
+
+def test_create_issue_link_rejects_reverse_duplicate(db_session):
+    from app.models import IssueLinkType
+    from app.services.issue_service import (
+        DuplicateIssueLinkError,
+        create_issue_link,
+    )
+
+    project = Project(
+        key="P" + "".join(chr(ord("A") + int(char, 16)) for char in uuid4().hex[:6]),
+        name="Duplicate Link Test",
+        issue_counter=2,
+    )
+    db_session.add(project)
+    db_session.flush()
+
+    first = Issue(
+        project_id=project.id,
+        number=1,
+        key=f"{project.key}-1",
+        type=IssueType.TASK,
+        title="First issue",
+        status=IssueStatus.TODO,
+        priority=IssuePriority.NONE,
+        reporter_id=uuid4(),
+        rank="a0",
+    )
+    second = Issue(
+        project_id=project.id,
+        number=2,
+        key=f"{project.key}-2",
+        type=IssueType.TASK,
+        title="Second issue",
+        status=IssueStatus.TODO,
+        priority=IssuePriority.NONE,
+        reporter_id=uuid4(),
+        rank="a1",
+    )
+    db_session.add_all([first, second])
+    db_session.flush()
+
+    create_issue_link(
+        db_session,
+        first.id,
+        second.id,
+        IssueLinkType.RELATES_TO,
+    )
+
+    with pytest.raises(DuplicateIssueLinkError):
+        create_issue_link(
+            db_session,
+            second.id,
+            first.id,
+            IssueLinkType.RELATES_TO,
+        )
+
+
+def test_issue_link_type_only_supports_relates_to():
+    from app.models import IssueLinkType
+
+    assert list(IssueLinkType) == [IssueLinkType.RELATES_TO]

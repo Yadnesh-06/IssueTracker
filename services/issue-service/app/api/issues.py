@@ -1,10 +1,17 @@
-
 from typing import Annotated, Literal
 from uuid import UUID
 
 from common.auth import CurrentUser, get_current_user
 from common.exceptions import AppError
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import (
+    APIRouter,
+    Depends,
+    HTTPException,
+    Query,
+    Request,
+    Response,
+    status,
+)
 from sqlalchemy.orm import Session
 
 from app.database import get_db
@@ -12,26 +19,67 @@ from app.models import IssuePriority, IssueStatus, IssueType
 from app.schemas.issue import (
     IssueCreate,
     IssueDetail,
+    IssueLinkCreate,
     IssueListResponse,
     IssuePatch,
+    IssueRankResponse,
+    IssueRankUpdate,
     IssueReplace,
     IssueResponse,
 )
 from app.services.auth_client import AuthServiceUnavailableError
 from app.services.issue_service import (
+    DuplicateIssueLinkError,
     InvalidAssigneeError,
+    InvalidIssueLinkError,
     InvalidIssueUpdateError,
     InvalidParentIssueError,
+    InvalidRankMoveError,
+    InvalidSprintAssignmentError,
+    IssueHasSubtasksError,
     IssueNotFoundError,
+    IssueNotReporterError,
     ParentIssueNotFoundError,
     ProjectNotFoundError,
     create_issue,
+    create_issue_link,
+    delete_issue,
+    delete_issue_link,
     get_issue_details,
     list_issues,
+    rank_issue,
     update_issue,
 )
 
 router = APIRouter(prefix="/issues", tags=["Issues"])
+
+
+@router.patch("/{issue_id}/rank", response_model=IssueRankResponse)
+def rank_issue_endpoint(
+    issue_id: UUID,
+    data: IssueRankUpdate,
+    _current_user: Annotated[CurrentUser, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+) -> IssueRankResponse:
+    try:
+        issue = rank_issue(
+            db,
+            issue_id,
+            before_id=data.before_id,
+            after_id=data.after_id,
+        )
+    except IssueNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"code": "ISSUE_NOT_FOUND", "message": "Issue not found"},
+        ) from exc
+    except InvalidRankMoveError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail={"code": "INVALID_RANK_MOVE", "message": str(exc)},
+        ) from exc
+
+    return IssueRankResponse(id=issue.id, rank=issue.rank)
 
 
 @router.get("", response_model=IssueListResponse)
@@ -54,12 +102,26 @@ def list_issues_endpoint(
     offset: Annotated[int, Query(ge=0)] = 0,
     sprint: str | None = None,
 ) -> IssueListResponse:
-    if sprint is not None:
+    sprint_id = None
+    backlog_only = sprint == "none"
+    active_sprint_only = sprint == "active"
+    if sprint is not None and sprint not in {"none", "active"}:
+        try:
+            sprint_id = UUID(sprint)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail={
+                    "code": "INVALID_SPRINT_FILTER",
+                    "message": "Sprint must be 'none', 'active', or a UUID",
+                },
+            ) from exc
+    if active_sprint_only and project is None:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail={
-                "code": "SPRINT_FILTER_UNAVAILABLE",
-                "message": "Sprint filtering is not available",
+                "code": "PROJECT_REQUIRED",
+                "message": "Project is required with sprint=active",
             },
         )
 
@@ -90,6 +152,9 @@ def list_issues_endpoint(
         label=label,
         parent_id=parent,
         query=q.strip() if q is not None else None,
+        sprint_id=sprint_id,
+        backlog_only=backlog_only,
+        active_sprint_only=active_sprint_only,
         order=order,
         limit=limit,
         offset=offset,
@@ -132,12 +197,20 @@ def _update_issue_response(
             status=status.HTTP_422_UNPROCESSABLE_CONTENT,
             details={"field": "assignee_id"},
         ) from exc
+    except InvalidSprintAssignmentError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail={
+                "code": "INVALID_SPRINT",
+                "message": "Sprint must belong to the issue project and not be completed",
+            },
+        ) from exc
     except InvalidParentIssueError as exc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail={
                 "code": "INVALID_PARENT_ISSUE",
-                "message": "A child issue must remain a Task",
+                "message": "Only a top-level issue can have subtasks",
             },
         ) from exc
     except InvalidIssueUpdateError as exc:
@@ -220,6 +293,49 @@ def get_issue_endpoint(
     return issue
 
 
+@router.delete(
+    "/{issue_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    response_class=Response,
+)
+def delete_issue_endpoint(
+    issue_id: UUID,
+    request: Request,
+    current_user: Annotated[CurrentUser, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+) -> Response:
+    try:
+        delete_issue(
+            db=db,
+            issue_id=issue_id,
+            actor_id=current_user.id,
+            request_id=getattr(request.state, "request_id", None),
+        )
+    except IssueNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"code": "ISSUE_NOT_FOUND", "message": "Issue not found"},
+        ) from exc
+    except IssueNotReporterError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "code": "NOT_REPORTER",
+                "message": "Only the reporter can delete this issue",
+            },
+        ) from exc
+    except IssueHasSubtasksError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "code": "HAS_SUBTASKS",
+                "message": "Issues with subtasks cannot be deleted",
+            },
+        ) from exc
+
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
 @router.post(
     "",
     response_model=IssueResponse,
@@ -263,7 +379,7 @@ def create_issue_endpoint(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail={
                 "code": "INVALID_PARENT_ISSUE",
-                "message": "Only a top-level issue can be a parent of a Task",
+                "message": "Only a top-level issue can have subtasks",
             },
         ) from exc
 
@@ -275,6 +391,15 @@ def create_issue_endpoint(
             details={"field": "assignee_id"},
         ) from exc
 
+    except InvalidSprintAssignmentError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail={
+                "code": "INVALID_SPRINT",
+                "message": "Sprint must belong to the issue project and not be completed",
+            },
+        ) from exc
+
     except AuthServiceUnavailableError as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -283,3 +408,69 @@ def create_issue_endpoint(
                 "message": "Unable to validate assignee",
             },
         ) from exc
+
+@router.post("/{issue_id}/links", response_model=IssueDetail)
+def create_issue_link_endpoint(
+    issue_id: UUID,
+    data: IssueLinkCreate,
+    _current_user: Annotated[CurrentUser, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+) -> IssueDetail:
+    try:
+        create_issue_link(
+            db,
+            issue_id,
+            data.linked_issue_id,
+            data.link_type,
+        )
+    except IssueNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"code": "ISSUE_NOT_FOUND", "message": "Issue not found"},
+        ) from exc
+    except InvalidIssueLinkError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail={
+                "code": "INVALID_ISSUE_LINK",
+                "message": "Issues must be different and belong to the same project",
+            },
+        ) from exc
+    except DuplicateIssueLinkError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "code": "DUPLICATE_ISSUE_LINK",
+                "message": "These issues are already linked",
+            },
+        ) from exc
+
+    details = get_issue_details(db, issue_id)
+    if details is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"code": "ISSUE_NOT_FOUND", "message": "Issue not found"},
+        )
+    return details
+
+
+@router.delete(
+    "/{issue_id}/links/{linked_issue_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    response_class=Response,
+)
+def delete_issue_link_endpoint(
+    issue_id: UUID,
+    linked_issue_id: UUID,
+    _current_user: Annotated[CurrentUser, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+) -> Response:
+    try:
+        delete_issue_link(db, issue_id, linked_issue_id)
+    except IssueNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"code": "ISSUE_LINK_NOT_FOUND", "message": "Issue link not found"},
+        ) from exc
+
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

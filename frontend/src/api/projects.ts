@@ -22,3 +22,14 @@ export function createProject(data: ProjectInput) {
     body: JSON.stringify(data),
   })
 }
+
+export async function getProjects(): Promise<Project[]> {
+  const pageSize = 100
+  const projects: Project[] = []
+
+  for (let offset = 0; ; offset += pageSize) {
+    const page = await listProjects(pageSize, offset)
+    projects.push(...page)
+    if (page.length < pageSize) return projects
+  }
+}

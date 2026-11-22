@@ -3,6 +3,8 @@ import uuid
 
 from app.models import (
     Issue,
+    IssueLink,
+    IssueLinkType,
     IssuePriority,
     IssueStatus,
     IssueType,
@@ -14,6 +16,7 @@ from app.repositories.issue_repository import (
     add_outbox_event,
     allocate_issue_number,
     get_issue_by_id,
+    get_issue_links,
     get_issue_subtasks,
 )
 from common.events import build_event
@@ -177,3 +180,52 @@ def test_repository_operations_do_not_commit(db_session):
         assert not committed
     finally:
         sqlalchemy_event.remove(db_session, "after_commit", track_commit)
+
+
+def test_get_issue_links_is_symmetric(db_session):
+    project = create_project(db_session)
+    reporter_id = uuid.uuid4()
+
+    first = Issue(
+        project_id=project.id,
+        number=1,
+        key=f"{project.key}-1",
+        type=IssueType.TASK,
+        title="First issue",
+        status=IssueStatus.TODO,
+        priority=IssuePriority.NONE,
+        reporter_id=reporter_id,
+        rank="a0",
+    )
+    second = Issue(
+        project_id=project.id,
+        number=2,
+        key=f"{project.key}-2",
+        type=IssueType.TASK,
+        title="Second issue",
+        status=IssueStatus.TODO,
+        priority=IssuePriority.NONE,
+        reporter_id=reporter_id,
+        rank="a1",
+    )
+    db_session.add_all([first, second])
+    db_session.flush()
+
+    db_session.add(
+        IssueLink(
+            issue_id=min(first.id, second.id),
+            linked_issue_id=max(first.id, second.id),
+            link_type=IssueLinkType.RELATES_TO,
+        )
+    )
+    db_session.flush()
+
+    first_links = get_issue_links(db_session, first.id)
+    second_links = get_issue_links(db_session, second.id)
+
+    assert len(first_links) == 1
+    assert len(second_links) == 1
+    assert first_links[0]["linked_issue_id"] == second.id
+    assert second_links[0]["linked_issue_id"] == first.id
+    assert first_links[0]["link_type"] == "relates_to"
+    assert second_links[0]["link_type"] == "relates_to"

@@ -10,7 +10,7 @@ from pydantic import (
     model_validator,
 )
 
-from app.models import IssuePriority, IssueStatus, IssueType
+from app.models import IssueLinkType, IssuePriority, IssueStatus, IssueType
 
 
 class IssueCreate(BaseModel):
@@ -23,8 +23,13 @@ class IssueCreate(BaseModel):
     priority: IssuePriority = IssuePriority.NONE
     assignee_id: UUID | None = None
     parent_id: UUID | None = None
+    sprint_id: UUID | None = None
     labels: list[str] = Field(default_factory=list)
-    story_points: Decimal | None = Field(default=None, ge=0)
+    story_points: Decimal | None = Field(
+        default=None,
+        ge=0,
+        le=Decimal("9999.9"),
+    )
     start_date: date | None = None
     due_date: date | None = None
 
@@ -45,6 +50,7 @@ class IssuePatch(BaseModel):
 
     project_id: UUID | None = Field(default=None, exclude=True)
     parent_id: UUID | None = Field(default=None, exclude=True)
+    sprint_id: UUID | None = None
     type: IssueType | None = None
     title: str | None = Field(default=None, min_length=1, max_length=200)
     description: str | None = None
@@ -70,9 +76,7 @@ class IssuePatch(BaseModel):
                 if field in value and value[field] is None
             ]
             if invalid_fields:
-                raise ValueError(
-                    f"Fields cannot be null: {', '.join(invalid_fields)}"
-                )
+                raise ValueError(f"Fields cannot be null: {', '.join(invalid_fields)}")
 
         return value
 
@@ -121,6 +125,7 @@ class IssueResponse(BaseModel):
     reporter_id: UUID
     assignee_id: UUID | None
     parent_id: UUID | None
+    sprint_id: UUID | None = None
     labels: list[str]
     story_points: Decimal | None
     start_date: date | None
@@ -156,6 +161,7 @@ class IssueListItem(BaseModel):
     assignee_id: UUID | None
     reporter_id: UUID
     parent_id: UUID | None
+    sprint_id: UUID | None = None
     parent_key: str | None
     labels: list[str]
     story_points: Decimal | None
@@ -171,6 +177,18 @@ class IssueListResponse(BaseModel):
     offset: int
 
 
+class IssueRankUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    before_id: UUID | None = None
+    after_id: UUID | None = None
+
+
+class IssueRankResponse(BaseModel):
+    id: UUID
+    rank: str
+
+
 class IssueSubtaskResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -179,7 +197,22 @@ class IssueSubtaskResponse(BaseModel):
     title: str
     status: IssueStatus
     assignee_id: UUID | None
+    priority: IssuePriority
     type: IssueType
+
+
+class IssueLinkCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    linked_issue_id: UUID
+    link_type: IssueLinkType
+
+
+class IssueLinkResponse(BaseModel):
+    linked_issue_id: UUID
+    linked_issue_key: str
+    linked_issue_title: str
+    link_type: str
 
 
 class IssueDetail(BaseModel):
@@ -194,6 +227,7 @@ class IssueDetail(BaseModel):
     assignee_id: UUID | None
     reporter_id: UUID
     parent_id: UUID | None
+    sprint_id: UUID | None = None
     parent_key: str | None
     labels: list[str]
     story_points: Decimal | None
@@ -205,3 +239,4 @@ class IssueDetail(BaseModel):
     start_date: date | None
     created_at: datetime
     subtasks: list[IssueSubtaskResponse]
+    issue_links: list[IssueLinkResponse] = []

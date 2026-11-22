@@ -5,15 +5,21 @@ from app.models.issue import (
     IssueStatus,
     IssueType,
 )
+from app.models.issue_link import IssueLink, IssueLinkType
 from app.models.outbox import OutboxEvent
 from app.models.project import Project
+from app.models.sprint import Sprint, SprintState
 
 __all__ = [
     "Base",
     "Issue",
+    "IssueLink",
+    "IssueLinkType",
     "IssuePriority",
     "IssueStatus",
     "IssueType",
     "OutboxEvent",
     "Project",
+    "Sprint",
+    "SprintState",
 ]
