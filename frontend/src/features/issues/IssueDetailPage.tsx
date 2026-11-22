@@ -9,7 +9,11 @@ import {
   getIssue,
   getProjectIssues,
   updateIssue,
+  type IssuePriority,
+  type IssueType,
 } from '../../api/issues'
+import { useUsers } from '../../hooks/useUsers'
+import { useAssigneeNames } from '../projects/useAssigneeNames'
 import { ProjectWorkspace } from '../projects/ProjectWorkspace'
 import { ActivityTimeline } from './ActivityTimeline'
 import { useProject } from '../projects/useProject'
@@ -17,9 +21,6 @@ import { useProject } from '../projects/useProject'
 export function IssueDetailPage() {
   const { projectId, issueId } = useParams()
   const queryClient = useQueryClient()
-  const projectQuery = useProject(projectId)
-  const project = projectQuery.project
-
   const issueQuery = useQuery({
     queryKey: ['issue', issueId],
     queryFn: () => getIssue(issueId!),
@@ -27,11 +28,14 @@ export function IssueDetailPage() {
   })
 
   const issue = issueQuery.data
+  const effectiveProjectId = projectId ?? issue?.project_id
+  const projectQuery = useProject(effectiveProjectId)
+  const project = projectQuery.project
 
   const issuesQuery = useQuery({
     queryKey: ['issues', { project: projectId }],
-    queryFn: () => getProjectIssues({ projectId: projectId! }),
-    enabled: Boolean(project),
+    queryFn: () => getProjectIssues({ projectId: effectiveProjectId! }),
+    enabled: Boolean(effectiveProjectId),
   })
 
   const [storyPoints, setStoryPoints] = useState('')
@@ -40,6 +44,16 @@ export function IssueDetailPage() {
   const [selectedLabels, setSelectedLabels] = useState<string[]>([])
   const [labelInput, setLabelInput] = useState('')
   const [subtaskTitle, setSubtaskTitle] = useState('')
+  const [subtaskType, setSubtaskType] = useState<IssueType>('task')
+  const [subtaskPriority, setSubtaskPriority] = useState<IssuePriority>('none')
+  const [assigneeSearch, setAssigneeSearch] = useState('')
+  const [subtaskAssigneeId, setSubtaskAssigneeId] = useState<string | null>(null)
+  const [createSubtaskOpen, setCreateSubtaskOpen] = useState(false)
+  const assigneeResults = useUsers(assigneeSearch)
+  const assignees = useAssigneeNames([
+    ...(issue?.assignee_id ? [issue.assignee_id] : []),
+    ...(issue?.subtasks.map((item) => item.assignee_id).filter((id): id is string => Boolean(id)) ?? []),
+  ])
   const [linkedIssueId, setLinkedIssueId] = useState('')
   const [linkType, setLinkType] = useState<'blocks' | 'relates_to' | 'duplicates'>('relates_to')
   const [error, setError] = useState('')
@@ -145,15 +159,23 @@ export function IssueDetailPage() {
         throw new Error('Subtask title is required.')
       }
 
+      if (!issue) throw new Error('Issue is not loaded.')
       return createIssue({
-        project_id: projectId!,
-        parent_id: issueId!,
-        type: 'task',
+        project_id: issue.project_id,
+        parent_id: issue.id,
+        type: subtaskType,
         title: subtaskTitle.trim(),
+        priority: subtaskPriority,
+        assignee_id: subtaskAssigneeId,
       })
     },
     onSuccess: async () => {
       setSubtaskTitle('')
+      setSubtaskType('task')
+      setSubtaskPriority('none')
+      setAssigneeSearch('')
+      setSubtaskAssigneeId(null)
+      setCreateSubtaskOpen(false)
       setError('')
       await refreshIssue()
     },
@@ -176,7 +198,7 @@ export function IssueDetailPage() {
     <ProjectWorkspace project={project} view="backlog">
       <section className="backlog-section">
         <p>
-          <Link to={`/projects/${projectId}/backlog`}>Backlog</Link>
+          <Link to={`/projects/${effectiveProjectId}/backlog`}>Backlog</Link>
           {' / '}
           {issue.key}
         </p>
@@ -342,36 +364,78 @@ export function IssueDetailPage() {
         </form>
 
         <h3>Subtasks ({issue.subtasks.length})</h3>
-
-        {issue.subtasks.length > 0 ? (
+        {issue.subtasks.length ? (
           <ul>
             {issue.subtasks.map((subtask) => (
               <li key={subtask.id}>
-                <strong>{subtask.key}</strong> — {subtask.title} ({subtask.status})
+                <strong>{subtask.key}</strong> — {subtask.title}
+                {' · '}{subtask.type} · {subtask.status} · {subtask.priority}
+                {' · '}{assignees.nameOf(subtask.assignee_id) ?? 'Unassigned'}
               </li>
             ))}
           </ul>
-        ) : (
-          <p>No subtasks yet.</p>
-        )}
+        ) : <p>No subtasks yet.</p>}
 
-        <form onSubmit={(event) => {
-          event.preventDefault()
-          setError('')
-          subtaskMutation.mutate()
-        }}>
-          <label htmlFor="subtask-title">New subtask</label>
-          <input
-            id="subtask-title"
-            value={subtaskTitle}
-            maxLength={200}
-            onChange={(event) => setSubtaskTitle(event.target.value)}
-            placeholder="Enter subtask title"
-          />
-          <button type="submit" disabled={subtaskMutation.isPending}>
-            {subtaskMutation.isPending ? 'Creating...' : 'Create subtask'}
-          </button>
-        </form>
+        <button type="button" onClick={() => setCreateSubtaskOpen((open) => !open)}>
+          {createSubtaskOpen ? 'Cancel' : 'Add subtask'}
+        </button>
+        {createSubtaskOpen && (
+          <form onSubmit={(event) => {
+            event.preventDefault()
+            setError('')
+            subtaskMutation.mutate()
+          }}>
+            <label htmlFor="subtask-title">Summary</label>
+            <input
+              id="subtask-title"
+              required
+              value={subtaskTitle}
+              maxLength={200}
+              onChange={(event) => setSubtaskTitle(event.target.value)}
+              placeholder="Enter subtask title"
+            />
+            <label htmlFor="subtask-type">Type</label>
+            <select id="subtask-type" value={subtaskType}
+              onChange={(event) => setSubtaskType(event.target.value as IssueType)}>
+              <option value="task">Task</option>
+              <option value="story">Story</option>
+              <option value="bug">Bug</option>
+            </select>
+            <label htmlFor="subtask-priority">Priority</label>
+            <select id="subtask-priority" value={subtaskPriority}
+              onChange={(event) => setSubtaskPriority(event.target.value as IssuePriority)}>
+              <option value="none">None</option>
+              <option value="low">Low</option>
+              <option value="medium">Medium</option>
+              <option value="high">High</option>
+            </select>
+            <label htmlFor="subtask-assignee">Assignee</label>
+            <input id="subtask-assignee" value={assigneeSearch}
+              onChange={(event) => {
+                setAssigneeSearch(event.target.value)
+                setSubtaskAssigneeId(null)
+              }} placeholder="Search active users" autoComplete="off" />
+            {assigneeSearch.trim().length >= 2 && assigneeResults.data && (
+              <ul role="listbox" aria-label="Assignee users">
+                {assigneeResults.data.map((candidate) => (
+                  <li key={candidate.id}>
+                    <button type="button" role="option"
+                      aria-selected={subtaskAssigneeId === candidate.id}
+                      onClick={() => {
+                        setSubtaskAssigneeId(candidate.id)
+                        setAssigneeSearch(candidate.display_name || candidate.username)
+                      }}>
+                      {candidate.display_name || candidate.username} (@{candidate.username})
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <button type="submit" disabled={!subtaskTitle.trim() || subtaskMutation.isPending}>
+              {subtaskMutation.isPending ? 'Creating...' : 'Create subtask'}
+            </button>
+          </form>
+        )}
 
         {error && <p role="alert">{error}</p>}
         {updateMutation.isSuccess && <p role="status">Issue updated successfully.</p>}

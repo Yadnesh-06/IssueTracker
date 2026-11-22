@@ -210,7 +210,7 @@ def _update_issue_response(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail={
                 "code": "INVALID_PARENT_ISSUE",
-                "message": "A child issue must remain a Task",
+                "message": "Only a top-level issue can have subtasks",
             },
         ) from exc
     except InvalidIssueUpdateError as exc:
@@ -379,7 +379,7 @@ def create_issue_endpoint(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail={
                 "code": "INVALID_PARENT_ISSUE",
-                "message": "Only a top-level issue can be a parent of a Task",
+                "message": "Only a top-level issue can have subtasks",
             },
         ) from exc
 

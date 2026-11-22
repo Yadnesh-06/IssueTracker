@@ -251,6 +251,7 @@ def test_get_issue_details_includes_parent_key_and_subtasks():
         key="TEST-3",
         title="Nested detail",
         status=IssueStatus.TODO,
+        priority=IssuePriority.MEDIUM,
         assignee_id=None,
         type=IssueType.TASK,
     )

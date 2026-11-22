@@ -23,20 +23,7 @@ export interface IssueListItem {
   updated_at: string
 }
 
-export interface IssueDetail extends IssueListItem {
-  project_id: string
-  description: string | null
-  start_date: string | null
-  created_at: string
-  subtasks: Array<{
-    id: string
-    key: string
-    title: string
-    status: IssueStatus
-    assignee_id: string | null
-    type: IssueType
-  }>
-}
+
 
 interface IssueListResponse {
   items: IssueListItem[]
@@ -75,9 +62,20 @@ export function updateIssueStatus(
   )
 }
 
+export function updateIssueStoryPoints(
+  issueId: string,
+  storyPoints: number | null,
+): Promise<IssueDetail> {
+  return apiFetch<IssueDetail>(`/api/issues/${issueId}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ story_points: storyPoints }),
+  })
+}
+
 export function getIssueDetails(issueId: string): Promise<IssueDetail> {
   return apiFetch<IssueDetail>(`/api/issues/${issueId}`)
 }
+
 
 export async function getProjectIssues({
   projectId,
@@ -117,6 +115,7 @@ export interface IssueSubtask {
   title: string
   status: IssueStatus
   assignee_id: string | null
+  priority: IssuePriority
   type: IssueType
 }
 
@@ -144,6 +143,7 @@ export interface CreateIssueInput {
   description?: string | null
   priority?: IssuePriority
   parent_id?: string | null
+  assignee_id?: string | null
   labels?: string[]
   story_points?: number | null
   start_date?: string | null
