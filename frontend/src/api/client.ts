@@ -126,7 +126,10 @@ export async function apiFetch<T>(
 
   headers.set('X-Request-ID', crypto.randomUUID())
 
-  if (fetchOptions.body && !headers.has('Content-Type')) {
+  if (
+    typeof fetchOptions.body === 'string' &&
+    !headers.has('Content-Type')
+  ) {
     headers.set('Content-Type', 'application/json')
   }
 

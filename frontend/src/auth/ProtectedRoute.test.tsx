@@ -36,6 +36,7 @@ describe('ProtectedRoute', () => {
       isAuthenticated: false,
       isLoading: true,
       login: vi.fn(),
+      updateUser: vi.fn(),
       logout: vi.fn(),
     })
 
@@ -52,6 +53,7 @@ describe('ProtectedRoute', () => {
       isAuthenticated: false,
       isLoading: false,
       login: vi.fn(),
+      updateUser: vi.fn(),
       logout: vi.fn(),
     })
 
@@ -75,6 +77,7 @@ describe('ProtectedRoute', () => {
       isAuthenticated: true,
       isLoading: false,
       login: vi.fn(),
+      updateUser: vi.fn(),
       logout: vi.fn(),
     })
 

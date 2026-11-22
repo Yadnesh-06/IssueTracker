@@ -1,14 +1,15 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, NavLink, Outlet, useLocation, useMatch, useNavigate } from 'react-router-dom'
 import type { Project } from '../api/projects'
+import { getCurrentUser } from '../api/auth_frontend'
 import { useAuth } from '../auth/useAuth'
 import { projectPageQuery, projectPageSize } from '../features/projects/projectQueries'
 import { NotificationBell } from './NotificationBell'
 import { ProjectMark } from './ProjectMark'
 
 export function WorkLayout() {
-  const { user, logout } = useAuth()
+  const { user, logout, updateUser } = useAuth()
   const navigate = useNavigate()
   const { pathname, search, state } = useLocation()
   const createRoute = useMatch('/projects/:projectId/issues/new')
@@ -17,6 +18,7 @@ export function WorkLayout() {
   const inIssues = pathname.startsWith('/issues') || Boolean(createRoute)
   const queryClient = useQueryClient()
   const [isLoggingOut, setIsLoggingOut] = useState(false)
+  const imageRetryUsed = useRef(false)
   const { data: projects } = useQuery(projectPageQuery(0))
   const firstPageMatch = projects?.find((project) => project.id === selectedProject)
   const { data: otherPageMatch } = useQuery({
@@ -43,6 +45,18 @@ export function WorkLayout() {
   if (project && !shortcuts.some(({ id }) => id === project.id)) shortcuts.push(project)
   const userLabel = user?.display_name || user?.username
 
+  async function refreshProfilePicture() {
+    if (!user || imageRetryUsed.current) return
+    imageRetryUsed.current = true
+
+    try {
+      const freshUser = await getCurrentUser()
+      updateUser(freshUser)
+    } catch {
+      // Keep the initials fallback when the picture URL cannot be refreshed.
+    }
+  }
+
   async function handleLogout() {
     setIsLoggingOut(true)
     try {
@@ -65,10 +79,19 @@ export function WorkLayout() {
         <div className="work-header-actions">
           <NotificationBell />
           {userLabel && (
-            <div className="work-account">
-              <span className="work-avatar" aria-hidden="true">{userLabel.slice(0, 1).toUpperCase()}</span>
+            <Link to="/profile" className="work-account" aria-label={`${userLabel} profile`}>
+              <span className="work-avatar" aria-hidden="true">
+                {user.profile_picture_url ? (
+                  <img
+                    src={user.profile_picture_url}
+                    alt=""
+                    onError={() => void refreshProfilePicture()}
+                    onLoad={() => { imageRetryUsed.current = false }}
+                  />
+                ) : userLabel.slice(0, 1).toUpperCase()}
+              </span>
               <span className="work-account-name">{userLabel}</span>
-            </div>
+            </Link>
           )}
           <button type="button" disabled={isLoggingOut} onClick={() => void handleLogout()}>
             {isLoggingOut ? 'Logging out…' : 'Logout'}
