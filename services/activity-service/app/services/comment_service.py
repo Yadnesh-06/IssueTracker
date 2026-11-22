@@ -1,3 +1,4 @@
+import re
 from datetime import UTC, datetime
 from uuid import UUID
 
@@ -15,6 +16,18 @@ class CommentNotOwnedError(Exception):
     pass
 
 
+_MENTION_PATTERN = re.compile(
+    r"@\[([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})\]"
+)
+
+
+def extract_mentioned_user_ids(body: str) -> list[str]:
+    """Return unique canonical UUIDs from @[user-id] comment tokens."""
+    return list(dict.fromkeys(
+        str(UUID(match)) for match in _MENTION_PATTERN.findall(body)
+    ))
+
+
 def create_comment(
     session: Session,
     *,
@@ -27,7 +40,7 @@ def create_comment(
         entry_type="comment",
         actor_id=actor_id,
         body=body,
-        data={},
+        data={"mentioned_user_ids": extract_mentioned_user_ids(body)},
     )
     session.add(entry)
     session.commit()
@@ -63,6 +76,7 @@ def update_comment(
     entry = _get_comment(session, comment_id)
     _require_owner(entry, actor_id)
     entry.body = body
+    entry.data = {"mentioned_user_ids": extract_mentioned_user_ids(body)}
     entry.edited_at = datetime.now(UTC)
     session.commit()
     session.refresh(entry)

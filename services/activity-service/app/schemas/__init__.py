@@ -1,3 +1,15 @@
-from app.schemas.activity import ActivityEntryResponse, ActivityResponse, CommentWrite
+from app.schemas.activity import (
+    ActivityEntryResponse,
+    ActivityResponse,
+    CommentWrite,
+    ParticipantsResponse,
+    WorklogWrite,
+)
 
-__all__ = ["ActivityEntryResponse", "ActivityResponse", "CommentWrite"]
+__all__ = [
+    "ActivityEntryResponse",
+    "ActivityResponse",
+    "CommentWrite",
+    "ParticipantsResponse",
+    "WorklogWrite",
+]
