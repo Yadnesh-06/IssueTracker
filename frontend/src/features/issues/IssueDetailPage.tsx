@@ -562,7 +562,7 @@ function IssueDetail({ issue, listPath, projectPath }: {
           {mutationError && <p className="work-error" role="alert">{mutationError}</p>}
           {updateMutation.isSuccess && <p role="status">Issue updated successfully.</p>}
           {subtaskMutation.isSuccess && <p role="status">Subtask created successfully.</p>}
-          {auth?.isAuthenticated && <ActivityTimeline issueId={issue.id} />}
+          {auth?.isAuthenticated && <ActivityTimeline key={issue.id} issueId={issue.id} />}
         </div>
         <section className="work-panel work-detail-metadata" aria-labelledby="issue-details-title">
           <h2 id="issue-details-title">Details</h2>

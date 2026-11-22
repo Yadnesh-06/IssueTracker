@@ -11,6 +11,7 @@ import {
   type ActivityEntry,
 } from '../../api/activity'
 import { getUsersByIds, type UserSummary } from '../../api/users'
+import { ApiError } from '../../api/ApiError'
 import { ActivityTimeline } from './ActivityTimeline'
 
 vi.mock('../../api/activity', () => ({
@@ -90,14 +91,21 @@ function renderTimeline() {
   )
 }
 
+async function advance(ms: number) {
+  await act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+}
+
 describe('ActivityTimeline', () => {
-  afterEach(() => cleanup())
+  afterEach(() => {
+    cleanup()
+    vi.useRealTimers()
+  })
 
   beforeEach(() => {
     vi.resetAllMocks()
     currentUser.profile_picture_url = null
     vi.mocked(getIssueActivity).mockResolvedValue({
-      items: [historyEntry, ownComment, otherComment, worklogEntry],
+      items: [worklogEntry, otherComment, ownComment, historyEntry],
       next_cursor: null,
     })
     vi.mocked(getIssueParticipants).mockResolvedValue({ participants: ['user-a', 'user-c'] })
@@ -248,7 +256,7 @@ describe('ActivityTimeline', () => {
     vi.mocked(getIssueParticipants).mockResolvedValue({ participants: ['user-c'] })
     vi.mocked(getIssueActivity)
       .mockResolvedValueOnce({ items: [historyEntry], next_cursor: null })
-      .mockResolvedValue({ items: [historyEntry, ownComment], next_cursor: null })
+      .mockResolvedValue({ items: [ownComment, historyEntry], next_cursor: null })
     renderTimeline()
     expect(await screen.findByText('grace')).toBeInTheDocument()
     fireEvent.change(screen.getByLabelText('Add a comment'), { target: { value: '**Looks good**' } })
@@ -279,7 +287,9 @@ describe('ActivityTimeline', () => {
 
     await screen.findByText('Looks good', { selector: 'strong' })
     fireEvent.click(screen.getByRole('button', { name: 'Load older activity' }))
-    await waitFor(() => expect(getIssueActivity).toHaveBeenCalledWith('issue-1', 'next-page'))
+    await waitFor(() => expect(getIssueActivity).toHaveBeenCalledWith(
+      'issue-1', 'next-page', 'all', expect.any(AbortSignal),
+    ))
     expect(await screen.findByText('changed status from To Do to In Progress')).toBeInTheDocument()
   })
 
@@ -302,5 +312,119 @@ describe('ActivityTimeline', () => {
     expect(screen.getAllByText('Ada Lovelace')).toHaveLength(2)
     expect(getUsersByIds).toHaveBeenCalledTimes(2)
     expect(getUsersByIds).toHaveBeenLastCalledWith(['user-a', 'user-b', 'user-c'])
+  })
+
+  it('polls for new and changed comments, removes deleted entries, and preserves both drafts', async () => {
+    vi.useFakeTimers()
+    const recentComment = {
+      ...otherComment, id: 'recent-comment', actor_id: 'user-c',
+      body: 'New from Alan', created_at: '2026-11-22T12:00:00Z',
+    }
+    vi.mocked(getIssueActivity)
+      .mockResolvedValueOnce({ items: [otherComment, ownComment, historyEntry], next_cursor: null })
+      .mockResolvedValue({
+        items: [recentComment, { ...ownComment, body: 'Changed elsewhere' }, historyEntry],
+        next_cursor: null,
+      })
+    renderTimeline()
+    await advance(50)
+    const composer = screen.getByLabelText('Add a comment')
+    fireEvent.change(composer, { target: { value: 'Composer draft' } })
+    const ownCard = within(screen.getByText('Looks good').closest('article')!)
+    fireEvent.click(ownCard.getByRole('button', { name: 'Edit' }))
+    const editor = ownCard.getByLabelText('Edit comment')
+    fireEvent.change(editor, { target: { value: 'Inline draft' } })
+    await advance(14_000)
+    expect(getIssueActivity).toHaveBeenCalledTimes(1)
+
+    await advance(1_100)
+    expect(getIssueActivity).toHaveBeenCalledTimes(2)
+    expect(getIssueParticipants).toHaveBeenCalledTimes(1)
+    expect(getUsersByIds).toHaveBeenCalledTimes(1)
+    expect(editor).toHaveValue('Inline draft')
+    expect(composer).toHaveValue('Composer draft')
+    expect(screen.queryByText('A teammate comment')).not.toBeInTheDocument()
+    const articles = screen.getAllByRole('article')
+    expect(articles).toHaveLength(3)
+    expect(articles[0]).toHaveTextContent('changed status')
+    expect(articles[2]).toHaveTextContent('alan commented')
+    expect(articles[2]).toHaveTextContent('New from Alan')
+    expect(articles[2].querySelector('time')).toHaveAttribute('datetime', recentComment.created_at)
+    fireEvent.click(ownCard.getByRole('button', { name: 'Cancel' }))
+    expect(ownCard.getByText('Changed elsewhere')).toBeInTheDocument()
+  })
+
+  it('refreshes from the newest page and follows fresh cursors without duplicating overlapping entries', async () => {
+    vi.useFakeTimers()
+    const recentComment = { ...otherComment, id: 'recent-comment', body: 'Newest comment' }
+    vi.mocked(getIssueActivity)
+      .mockResolvedValueOnce({ items: [otherComment, ownComment], next_cursor: 'old-cursor' })
+      .mockResolvedValueOnce({ items: [historyEntry], next_cursor: null })
+      .mockResolvedValueOnce({ items: [recentComment, otherComment], next_cursor: 'fresh-cursor' })
+      .mockResolvedValueOnce({ items: [otherComment, ownComment, historyEntry], next_cursor: null })
+    renderTimeline()
+    await advance(50)
+    fireEvent.click(screen.getByRole('button', { name: 'Load older activity' }))
+    await advance(50)
+    await advance(15_100)
+    expect(vi.mocked(getIssueActivity).mock.calls.map(([, cursor]) => cursor))
+      .toEqual([undefined, 'old-cursor', undefined, 'fresh-cursor'])
+    const articles = screen.getAllByRole('article')
+    expect(articles).toHaveLength(4)
+    expect(articles[0]).toHaveTextContent('changed status')
+    expect(articles[3]).toHaveTextContent('Newest comment')
+    expect(screen.getAllByText('A teammate comment')).toHaveLength(1)
+  })
+
+  it('keeps activity through a temporary failure and recovers on the next poll', async () => {
+    vi.useFakeTimers()
+    vi.mocked(getIssueActivity)
+      .mockResolvedValueOnce({ items: [ownComment], next_cursor: null })
+      .mockRejectedValueOnce(new Error('Offline'))
+      .mockResolvedValue({ items: [otherComment, ownComment], next_cursor: null })
+    renderTimeline()
+    await advance(50)
+    await advance(15_100)
+    expect(screen.getByRole('alert')).toHaveTextContent('Activity could not be refreshed.')
+    expect(screen.getByText('Looks good')).toBeInTheDocument()
+    await advance(15_100)
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.getByText('A teammate comment')).toBeInTheDocument()
+    expect(getIssueActivity).toHaveBeenCalledTimes(3)
+    expect(getIssueParticipants).toHaveBeenCalledTimes(2)
+  })
+
+  it('hides cached private activity and stops polling when membership is revoked', async () => {
+    vi.useFakeTimers()
+    vi.mocked(getIssueActivity)
+      .mockResolvedValueOnce({ items: [ownComment], next_cursor: null })
+      .mockRejectedValue(new ApiError(404, 'ISSUE_NOT_FOUND', 'Issue not found'))
+    renderTimeline()
+    await advance(50)
+    expect(screen.getByText('Looks good')).toBeInTheDocument()
+    await advance(15_100)
+    expect(screen.getByRole('alert')).toHaveTextContent('Issue activity is unavailable.')
+    expect(screen.queryByText('Looks good')).not.toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Issue participants' })).not.toBeInTheDocument()
+    await advance(60_000)
+    expect(getIssueActivity).toHaveBeenCalledTimes(2)
+    expect(getIssueParticipants).toHaveBeenCalledTimes(1)
+  })
+
+  it('aborts an in-flight poll on unmount and schedules no further requests', async () => {
+    vi.useFakeTimers()
+    vi.mocked(getIssueActivity)
+      .mockResolvedValueOnce({ items: [ownComment], next_cursor: null })
+      .mockImplementation(() => new Promise(() => {}))
+    const view = renderTimeline()
+    await advance(50)
+    await advance(15_100)
+    const signal = vi.mocked(getIssueActivity).mock.lastCall?.[3]
+    expect(signal?.aborted).toBe(false)
+    view.unmount()
+    expect(signal?.aborted).toBe(true)
+    await advance(60_000)
+    expect(getIssueActivity).toHaveBeenCalledTimes(2)
+    expect(getIssueParticipants).toHaveBeenCalledTimes(1)
   })
 })

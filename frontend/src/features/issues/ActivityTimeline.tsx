@@ -1,6 +1,7 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useId, useRef, useState, type FormEvent } from 'react'
 
+import { ApiError } from '../../api/ApiError'
 import {
   createIssueWorklog,
   createIssueComment,
@@ -16,6 +17,13 @@ import { useAuth } from '../../auth/useAuth'
 import { useUsers } from '../../hooks/useUsers'
 import { issueActivityQueryKey, issueActivitySyncKey } from './activityRefresh'
 import { MarkdownContent } from './MarkdownContent'
+
+const ACTIVITY_REFRESH_MS = 15_000
+const PARTICIPANTS_REFRESH_MS = 30_000
+
+function isAccessDenied(error: unknown): boolean {
+  return error instanceof ApiError && [401, 403, 404].includes(error.status)
+}
 
 function displayValue(value: unknown): string {
   if (value === null || value === undefined || value === '') return 'None'
@@ -221,13 +229,18 @@ export function ActivityTimeline({ issueId }: { issueId: string }) {
   const { user } = useAuth()
   const [filter, setFilter] = useState<ActivityFilter>('all')
   const queryKey = [...issueActivityQueryKey(issueId), filter]
+  const participantsKey = ['issueParticipants', issueId]
   const activityQuery = useInfiniteQuery({
     queryKey,
-    queryFn: ({ pageParam }) => filter === 'all'
-      ? getIssueActivity(issueId, pageParam)
-      : getIssueActivity(issueId, pageParam, filter),
+    queryFn: ({ pageParam, signal }) => getIssueActivity(issueId, pageParam, filter, signal),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (page) => page.next_cursor ?? undefined,
+    refetchInterval: (query) => (
+      isAccessDenied(query.state.error) || isAccessDenied(queryClient.getQueryState(participantsKey)?.error)
+        ? false : ACTIVITY_REFRESH_MS
+    ),
+    refetchIntervalInBackground: false,
+    retry: false,
   })
   const syncState = useQuery({
     queryKey: issueActivitySyncKey(issueId),
@@ -236,16 +249,29 @@ export function ActivityTimeline({ issueId }: { issueId: string }) {
     enabled: false,
   })
   const participantsQuery = useQuery({
-    queryKey: ['issueParticipants', issueId],
-    queryFn: () => getIssueParticipants(issueId),
+    queryKey: participantsKey,
+    queryFn: ({ signal }) => getIssueParticipants(issueId, signal),
+    enabled: !isAccessDenied(activityQuery.error),
+    refetchInterval: (query) => isAccessDenied(query.state.error) ? false : PARTICIPANTS_REFRESH_MS,
+    refetchIntervalInBackground: false,
+    retry: false,
   })
-  const entries = activityQuery.data?.pages.flatMap((page) => page.items) ?? []
+  const accessDenied = isAccessDenied(activityQuery.error) || isAccessDenied(participantsQuery.error)
+  // Start at the newest page so new comments are visible at any cursor depth.
+  // Keep the newest copy of each entry and render the result in chronological order.
+  const entriesById = new Map<string, ActivityEntry>()
+  for (const page of activityQuery.data?.pages ?? []) {
+    for (const entry of page.items) {
+      if (!entriesById.has(entry.id)) entriesById.set(entry.id, entry)
+    }
+  }
+  const entries = [...entriesById.values()].reverse()
   const participantIds = participantsQuery.data?.participants ?? []
   const identityIds = [...new Set([...participantIds, ...entries.map((entry) => entry.actor_id)])].sort()
   const identitiesQuery = useQuery({
     queryKey: ['issueActivityIdentities', issueId, identityIds],
     queryFn: () => getUsersByIds(identityIds),
-    enabled: !activityQuery.isPending && !participantsQuery.isPending && identityIds.length > 0,
+    enabled: !accessDenied && !activityQuery.isPending && !participantsQuery.isPending && identityIds.length > 0,
     staleTime: 5 * 60_000,
     retry: false,
   })
@@ -266,12 +292,12 @@ export function ActivityTimeline({ issueId }: { issueId: string }) {
       queryKey: issueActivityQueryKey(issueId),
       refetchType: 'all',
     }),
-    queryClient.invalidateQueries({ queryKey: ['issueParticipants', issueId] }),
+    queryClient.invalidateQueries({ queryKey: participantsKey }),
   ])
   const createMutation = useMutation({
     mutationFn: (comment: string) => createIssueComment(issueId, comment),
-    onSuccess: async () => {
-      setBody('')
+    onSuccess: async (_entry, submittedBody) => {
+      setBody((draft) => draft === submittedBody ? '' : draft)
       setErrorMessage(null)
       await refreshActivity()
     },
@@ -302,6 +328,10 @@ export function ActivityTimeline({ issueId }: { issueId: string }) {
     event.preventDefault()
     if (!body.trim() || createMutation.isPending) return
     createMutation.mutate(body)
+  }
+
+  if (accessDenied) {
+    return <p className="workspace-state workspace-state-error" role="alert">Issue activity is unavailable.</p>
   }
 
   return (
@@ -376,8 +406,22 @@ export function ActivityTimeline({ issueId }: { issueId: string }) {
       {errorMessage && <p className="workspace-inline-error" role="alert">{errorMessage}</p>}
 
       {activityQuery.isPending && <p className="workspace-state" role="status">Loading activity…</p>}
-      {activityQuery.isError && <p className="workspace-state workspace-state-error" role="alert">Activity could not be loaded.</p>}
+      {activityQuery.isError && (
+        <p className="workspace-state workspace-state-error" role="alert">
+          {activityQuery.data ? 'Activity could not be refreshed.' : 'Activity could not be loaded.'}
+        </p>
+      )}
       {activityQuery.isSuccess && entries.length === 0 && <p className="timeline-empty">No activity yet.</p>}
+      {activityQuery.hasNextPage && (
+        <button
+          className="timeline-load-more"
+          type="button"
+          disabled={activityQuery.isFetching}
+          onClick={() => void activityQuery.fetchNextPage({ cancelRefetch: false })}
+        >
+          {activityQuery.isFetchingNextPage ? 'Loading…' : 'Load older activity'}
+        </button>
+      )}
       {entries.length > 0 && (
         <div className="timeline-list">
           {entries.map((entry) => (
@@ -393,16 +437,6 @@ export function ActivityTimeline({ issueId }: { issueId: string }) {
             />
           ))}
         </div>
-      )}
-      {activityQuery.hasNextPage && (
-        <button
-          className="timeline-load-more"
-          type="button"
-          disabled={activityQuery.isFetchingNextPage}
-          onClick={() => void activityQuery.fetchNextPage()}
-        >
-          {activityQuery.isFetchingNextPage ? 'Loading…' : 'Load older activity'}
-        </button>
       )}
     </section>
   )
