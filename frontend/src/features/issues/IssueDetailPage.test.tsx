@@ -258,6 +258,7 @@ const auth: AuthContextValue = {
   isAuthenticated: true,
   isLoading: false,
   login: vi.fn(),
+  updateUser: vi.fn<AuthContextValue['updateUser']>(),
   logout: vi.fn(),
 }
 

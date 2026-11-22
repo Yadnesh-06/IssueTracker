@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { ApiError } from '../../api/ApiError'
 import { addProjectMember, getProjectMembers, getProjects, removeProjectMember, type ProjectMember } from '../../api/projects'
 import { getUsersByIds, searchUsers, type UserSearchResult } from '../../api/users'
+import type { AuthContextValue } from '../../auth/authContextValue'
 import { useAuth } from '../../auth/useAuth'
 import { deferred } from '../../test/deferred'
 import { MembersPage } from './MembersPage'
@@ -30,7 +31,7 @@ function membership(userId: string, role: ProjectMember['role'] = 'member'): Pro
 function renderMembers(userId = ada.id) {
   const value = { user: {
     id: userId, username: userId, email: null, display_name: null, status: 'active', created_at: '',
-  }, isLoading: false, isAuthenticated: true, login: vi.fn(), logout: vi.fn() }
+  }, isLoading: false, isAuthenticated: true, login: vi.fn(), logout: vi.fn(), updateUser: vi.fn<AuthContextValue['updateUser']>() }
   vi.mocked(useAuth).mockReturnValue(value)
   return render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
