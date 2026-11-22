@@ -5,7 +5,13 @@ from common.auth import CurrentUser, get_current_user
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, status
 
 from app.core.database import SessionLocal
-from app.schemas import ActivityEntryResponse, ActivityResponse, CommentWrite
+from app.schemas import (
+    ActivityEntryResponse,
+    ActivityResponse,
+    CommentWrite,
+    ParticipantsResponse,
+    WorklogWrite,
+)
 from app.services.activity_query_service import get_activity
 from app.services.comment_service import (
     CommentNotFoundError,
@@ -20,6 +26,8 @@ from app.services.issue_client import (
     IssueServiceUnavailableError,
     validate_issue,
 )
+from app.services.participant_service import list_issue_participants
+from app.services.worklog_service import create_worklog
 
 router = APIRouter(tags=["Activity"])
 
@@ -198,3 +206,43 @@ def remove_issue_comment(
         ) from exc
 
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post(
+    "/api/issues/{issue_id}/worklogs",
+    response_model=ActivityEntryResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def add_issue_worklog(
+    issue_id: UUID,
+    data: WorklogWrite,
+    current_user: Annotated[CurrentUser, Depends(get_current_user)],
+):
+    if SessionLocal is None:
+        raise HTTPException(status_code=503, detail="Database is unavailable")
+
+    with SessionLocal() as session:
+        return create_worklog(
+            session,
+            issue_id=issue_id,
+            actor_id=current_user.id,
+            minutes=data.minutes,
+            body=data.body,
+            started_at=data.started_at,
+        )
+
+
+@router.get(
+    "/api/issues/{issue_id}/participants",
+    response_model=ParticipantsResponse,
+)
+def get_issue_participants(
+    issue_id: UUID,
+    _current_user: Annotated[CurrentUser, Depends(get_current_user)],
+):
+    if SessionLocal is None:
+        raise HTTPException(status_code=503, detail="Database is unavailable")
+
+    with SessionLocal() as session:
+        participants = list_issue_participants(session, issue_id)
+    return ParticipantsResponse(participants=participants)

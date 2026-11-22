@@ -732,6 +732,137 @@ body {
   color: #4c59d6;
 }
 
+.timeline-participants {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+  margin: 1rem 0;
+}
+
+.timeline-participants h3,
+.timeline-worklog-form h3 {
+  margin: 0;
+  color: #38445b;
+  font-size: 0.82rem;
+}
+
+.participant-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.participant-chip {
+  border: 1px solid #e2e5ee;
+  border-radius: 999px;
+  background: #f8f9fc;
+  color: #566177;
+  font-size: 0.75rem;
+  padding: 0.3rem 0.65rem;
+}
+
+.activity-filter-tabs {
+  display: flex;
+  gap: 0.4rem;
+  margin: 1rem 0;
+  border-bottom: 1px solid #e8eaf1;
+}
+
+.activity-filter-tabs button {
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: #727d92;
+  cursor: pointer;
+  font-size: 0.82rem;
+  padding: 0.6rem 0.75rem;
+}
+
+.activity-filter-tabs button[aria-selected='true'] {
+  border-bottom-color: #5965e9;
+  color: #3f4bc7;
+  font-weight: 700;
+}
+
+.mention-suggestions {
+  display: grid;
+  max-height: 220px;
+  overflow-y: auto;
+  border: 1px solid #e0e4ef;
+  border-radius: 9px;
+  background: #fff;
+  box-shadow: 0 8px 24px rgb(29 42 75 / 10%);
+}
+
+.mention-suggestions button {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  border: 0;
+  background: #fff;
+  color: #354057;
+  cursor: pointer;
+  text-align: left;
+  padding: 0.65rem 0.8rem;
+}
+
+.mention-suggestions button:hover,
+.mention-suggestions button:focus-visible {
+  background: #f2f3ff;
+}
+
+.mention-suggestions button span {
+  color: #7a8499;
+  font-size: 0.8rem;
+}
+
+.timeline-worklog-form {
+  display: grid;
+  gap: 0.8rem;
+  margin: 1rem 0;
+  border: 1px solid #e4e7ef;
+  border-radius: 12px;
+  background: #fafbfe;
+  padding: 1rem;
+}
+
+.worklog-fields {
+  display: grid;
+  grid-template-columns: minmax(120px, 0.7fr) minmax(220px, 1.3fr);
+  gap: 0.8rem;
+}
+
+.timeline-worklog-form label {
+  display: grid;
+  gap: 0.35rem;
+  color: #59647a;
+  font-size: 0.78rem;
+  font-weight: 650;
+}
+
+.timeline-worklog-form input,
+.timeline-worklog-form textarea {
+  width: 100%;
+  border: 1px solid #d9deea;
+  border-radius: 8px;
+  background: #fff;
+  color: #26324a;
+  font: inherit;
+  padding: 0.6rem 0.7rem;
+}
+
+.timeline-worklog-form > button {
+  justify-self: end;
+}
+
+.worklog-total {
+  color: #566177;
+  font-size: 0.82rem;
+  font-weight: 700;
+  text-align: right;
+}
+
 @media (max-width: 620px) {
   .timeline-entry-heading,
   .timeline-form-footer {
@@ -741,6 +872,10 @@ body {
 
   .timeline-form-footer {
     gap: 0.65rem;
+  }
+
+  .worklog-fields {
+    grid-template-columns: 1fr;
   }
 
   .timeline-form-footer > div {

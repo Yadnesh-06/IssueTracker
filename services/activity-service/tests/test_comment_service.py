@@ -35,7 +35,7 @@ def test_create_comment_persists_author_and_body():
     assert entry.issue_id == issue_id
     assert entry.actor_id == actor_id
     assert entry.body == "**Markdown** comment"
-    assert entry.data == {}
+    assert entry.data == {"mentioned_user_ids": []}
 
 
 def test_update_comment_only_allows_author_and_sets_edited_time():
