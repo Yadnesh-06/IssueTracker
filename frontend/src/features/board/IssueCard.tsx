@@ -17,6 +17,10 @@ interface IssueCardProps {
   moveUpDisabled?: boolean
   moveDownDisabled?: boolean
   isMoving?: boolean
+  draggable?: boolean
+  isDragging?: boolean
+  onDragStart?: React.DragEventHandler<HTMLElement>
+  onDragEnd?: React.DragEventHandler<HTMLElement>
 }
 
 export function IssueCard({
@@ -28,6 +32,10 @@ export function IssueCard({
   moveUpDisabled = false,
   moveDownDisabled = false,
   isMoving = false,
+  draggable = false,
+  isDragging = false,
+  onDragStart,
+  onDragEnd,
 }: IssueCardProps) {
   const typeLabel = issue.type === 'bug' ? 'Bug' : issue.type === 'story' ? 'Story' : 'Task'
   const initials = assigneeName
@@ -38,7 +46,13 @@ export function IssueCard({
     .join('')
 
   return (
-    <article className={compact ? 'issue-card issue-card-compact' : 'issue-card'}>
+    <article
+      className={`${compact ? 'issue-card issue-card-compact' : 'issue-card'}${draggable ? ' issue-card-draggable' : ''}${isDragging ? ' issue-card-dragging' : ''}`}
+      draggable={draggable}
+      onDragStart={onDragStart}
+      onDragEnd={onDragEnd}
+      title={draggable ? `Drag ${issue.key} to a status column` : undefined}
+    >
       <div className="issue-card-topline">
         <span className="issue-key">{issue.key}</span>
         <span className={`issue-type issue-type-${issue.type}`}>{typeLabel}</span>

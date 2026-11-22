@@ -50,6 +50,16 @@ export function rankIssue(
   )
 }
 
+export function updateIssueStatus(
+  issueId: string,
+  status: IssueStatus,
+): Promise<{ id: string; status: IssueStatus }> {
+  return apiFetch<{ id: string; status: IssueStatus }>(
+    `/api/issues/${issueId}`,
+    { method: 'PATCH', body: JSON.stringify({ status }) },
+  )
+}
+
 export async function getProjectIssues({
   projectId,
   sprint,

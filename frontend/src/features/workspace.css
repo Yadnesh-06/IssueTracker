@@ -432,6 +432,18 @@ body {
   box-shadow: 0 5px 14px rgb(21 32 64 / 6%);
 }
 
+.issue-card-draggable {
+  cursor: grab;
+}
+
+.issue-card-draggable:active {
+  cursor: grabbing;
+}
+
+.issue-card-dragging {
+  opacity: 0.48;
+}
+
 .issue-card-compact {
   flex-direction: row;
   align-items: center;
@@ -811,6 +823,11 @@ body {
   border-radius: 10px;
   background: #f8f9fc;
   padding: 0.65rem;
+}
+
+.board-column-droppable {
+  border-color: #d5d8fa;
+  background: #f7f7ff;
 }
 
 .board-column-heading {

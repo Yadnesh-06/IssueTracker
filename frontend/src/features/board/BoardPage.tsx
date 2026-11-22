@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState, type DragEvent } from 'react'
 import { useParams } from 'react-router-dom'
 
 import { getProjectIssues, type IssueListItem, type IssueStatus } from '../../api/issues'
@@ -8,7 +8,8 @@ import { ProjectWorkspace } from '../projects/ProjectWorkspace'
 import { useAssigneeNames } from '../projects/useAssigneeNames'
 import { useProject } from '../projects/useProject'
 import { IssueCard } from './IssueCard'
-import { getRankNeighbors } from './rankNeighbors'
+import { getRankNeighbors, getRankNeighborsAtEnd } from './rankNeighbors'
+import { useBoardMove } from './useBoardMove'
 import { useRankIssue } from './useRankIssue'
 
 const columns: { status: IssueStatus; title: string; color: string }[] = [
@@ -61,6 +62,9 @@ export function BoardPage() {
   })
   const issues = issuesQuery.data ?? EMPTY_ISSUES
   const rankMutation = useRankIssue(projectId)
+  const boardMove = useBoardMove(projectId)
+  const draggedIssueId = useRef<string | null>(null)
+  const [draggingIssue, setDraggingIssue] = useState<string | null>(null)
   const [groupBy, setGroupBy] = useState<'none' | 'assignee'>('none')
   const assignees = useAssigneeNames(
     issues.flatMap((issue) => (issue.assignee_id ? [issue.assignee_id] : [])),
@@ -108,6 +112,47 @@ export function BoardPage() {
     if (neighbors) rankMutation.mutate({ issueId, ...neighbors })
   }
 
+  function handleDrop(
+    event: DragEvent<HTMLElement>,
+    destinationStatus: IssueStatus,
+    laneIssues: IssueListItem[],
+  ) {
+    event.preventDefault()
+    const issueId = draggedIssueId.current
+    draggedIssueId.current = null
+    setDraggingIssue(null)
+    if (!issueId || allIssuesQuery.isPending || allIssuesQuery.isError) return
+
+    const movingIssue = allIssuesQuery.data?.find((issue) => issue.id === issueId)
+    if (!movingIssue) return
+
+    const destinationIssues = byRank(
+      laneIssues.filter(
+        (issue) => issue.id !== issueId && issue.status === destinationStatus,
+      ),
+    )
+    const neighbors = destinationIssues.length
+      ? getRankNeighbors(
+          allIssuesQuery.data ?? EMPTY_ISSUES,
+          issueId,
+          destinationIssues[destinationIssues.length - 1].id,
+          'after',
+        )
+      : getRankNeighborsAtEnd(allIssuesQuery.data ?? EMPTY_ISSUES, issueId)
+    if (!neighbors) return
+
+    boardMove.mutate({
+      issue: movingIssue,
+      status: destinationStatus,
+      ...neighbors,
+    })
+  }
+
+  function handleDragOver(event: DragEvent<HTMLElement>) {
+    event.preventDefault()
+    if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
+  }
+
   if (projectQuery.isPending) return <IssuePageState message="Loading project…" />
   if (projectQuery.isError) return <IssuePageState message="We couldn’t load this project." isError />
   if (!project) return <IssuePageState message="This project could not be found." isError />
@@ -150,6 +195,13 @@ export function BoardPage() {
       {rankMutation.isError && (
         <div className="workspace-inline-error" role="alert">The issue order couldn’t be updated. It has been refreshed to the saved order.</div>
       )}
+      {boardMove.isError && (
+        <div className="workspace-inline-error" role="alert">
+          {boardMove.error instanceof Error && boardMove.error.message.includes('rollback request')
+            ? 'The move failed and the server could not restore the previous status. Refresh the board to check the saved state.'
+            : 'The move failed. The board has been restored to the saved status and order.'}
+        </div>
+      )}
       {issuesQuery.isPending ? (
         <div className="workspace-state board-loading" role="status">Loading board issues…</div>
       ) : !issuesQuery.isError && (
@@ -167,7 +219,13 @@ export function BoardPage() {
                 {columns.map((column) => {
                   const columnIssues = byRank(lane.issues.filter((issue) => issue.status === column.status))
                   return (
-                    <section className="board-column" key={column.status} aria-label={`${lane.label ? `${lane.label}, ` : ''}${column.title}`}>
+                    <section
+                      className={`board-column${draggingIssue ? ' board-column-droppable' : ''}`}
+                      key={column.status}
+                      aria-label={`${lane.label ? `${lane.label}, ` : ''}${column.title}`}
+                      onDragOver={handleDragOver}
+                      onDrop={(event) => handleDrop(event, column.status, lane.issues)}
+                    >
                       <div className="board-column-heading">
                         <span className={`board-status-dot board-status-${column.color}`} aria-hidden="true" />
                         <h4>{column.title}</h4>
@@ -183,7 +241,21 @@ export function BoardPage() {
                             onMoveDown={index < columnIssues.length - 1 ? () => moveIssue(issue.id, columnIssues[index + 1].id, 'after') : undefined}
                             moveUpDisabled={allIssuesQuery.isPending}
                             moveDownDisabled={allIssuesQuery.isPending}
-                            isMoving={rankMutation.isPending}
+                            isMoving={rankMutation.isPending || boardMove.isPending}
+                            draggable={!rankMutation.isPending && !boardMove.isPending}
+                            isDragging={draggingIssue === issue.id}
+                            onDragStart={(event) => {
+                              draggedIssueId.current = issue.id
+                              setDraggingIssue(issue.id)
+                              if (event.dataTransfer) {
+                                event.dataTransfer.effectAllowed = 'move'
+                                event.dataTransfer.setData('text/plain', issue.id)
+                              }
+                            }}
+                            onDragEnd={() => {
+                              draggedIssueId.current = null
+                              setDraggingIssue(null)
+                            }}
                           />
                         ))}
                         {columnIssues.length === 0 && <p className="board-column-empty">No issues</p>}
@@ -198,7 +270,13 @@ export function BoardPage() {
               {columns.map((column) => {
                 const columnIssues = byRank(issues.filter((issue) => issue.status === column.status))
                 return (
-                  <section className="board-column" key={column.status} aria-label={column.title}>
+                  <section
+                    className={`board-column${draggingIssue ? ' board-column-droppable' : ''}`}
+                    key={column.status}
+                    aria-label={column.title}
+                    onDragOver={handleDragOver}
+                    onDrop={(event) => handleDrop(event, column.status, issues)}
+                  >
                     <div className="board-column-heading">
                       <span className={`board-status-dot board-status-${column.color}`} aria-hidden="true" />
                       <h4>{column.title}</h4>
@@ -214,7 +292,21 @@ export function BoardPage() {
                           onMoveDown={index < columnIssues.length - 1 ? () => moveIssue(issue.id, columnIssues[index + 1].id, 'after') : undefined}
                           moveUpDisabled={allIssuesQuery.isPending}
                           moveDownDisabled={allIssuesQuery.isPending}
-                          isMoving={rankMutation.isPending}
+                          isMoving={rankMutation.isPending || boardMove.isPending}
+                          draggable={!rankMutation.isPending && !boardMove.isPending}
+                          isDragging={draggingIssue === issue.id}
+                          onDragStart={(event) => {
+                            draggedIssueId.current = issue.id
+                            setDraggingIssue(issue.id)
+                            if (event.dataTransfer) {
+                              event.dataTransfer.effectAllowed = 'move'
+                              event.dataTransfer.setData('text/plain', issue.id)
+                            }
+                          }}
+                          onDragEnd={() => {
+                            draggedIssueId.current = null
+                            setDraggingIssue(null)
+                          }}
                         />
                       ))}
                       {columnIssues.length === 0 && <p className="board-column-empty">No issues</p>}
