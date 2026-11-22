@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Link } from 'react-router-dom'
 import {
   useMutation,
   useQuery,
@@ -119,8 +120,18 @@ export function NotificationBell() {
               }`}
             >
               <div>
-                <strong>{notification.issue_key}</strong>
-                <p>{getNotificationMessage(notification)}</p>
+                <Link
+                  className="block text-inherit no-underline hover:underline focus-visible:underline"
+                  to={`/issues/${encodeURIComponent(notification.issue_id)}`}
+                  onClick={(event) => {
+                    if (event.button === 0 && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+                      setIsOpen(false)
+                    }
+                  }}
+                >
+                  <strong>{notification.issue_key}</strong>
+                  <p>{getNotificationMessage(notification)}</p>
+                </Link>
 
                 <small>
                   {new Date(

@@ -7,6 +7,7 @@ import { createIssue, createIssueLink, deleteIssue, deleteIssueLink, getIssue, g
 import { ApiError } from '../../api/ApiError'
 import { getIssueWatchers, getNotifications, getUnreadCount, unwatchIssue, watchIssue } from '../../api/notifications'
 import { AuthContext, type AuthContextValue } from '../../auth/authContextValue'
+import { ProtectedRoute } from '../../auth/ProtectedRoute'
 import { NotificationBell } from '../../components/NotificationBell'
 import { issueFixture } from './issueFixture'
 import type { IssueDetail } from '../../api/issues'
@@ -261,15 +262,18 @@ const auth: AuthContextValue = {
 }
 
 describe('issue watching', () => {
-  function renderWatching() {
+  function renderWatching(initialPath = `/issues/${issue.id}`) {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     render(
       <QueryClientProvider client={client}>
         <AuthContext.Provider value={auth}>
-          <MemoryRouter initialEntries={[`/issues/${issue.id}`]}>
+          <MemoryRouter initialEntries={[initialPath]}>
             <NotificationBell />
             <Routes>
-              <Route path="/issues/:issueId" element={<IssueDetailPage />} />
+              <Route element={<ProtectedRoute />}>
+                <Route path="/issues" element={<h1>Issues</h1>} />
+                <Route path="/issues/:issueId" element={<IssueDetailPage />} />
+              </Route>
             </Routes>
           </MemoryRouter>
         </AuthContext.Provider>
@@ -340,6 +344,17 @@ describe('issue watching', () => {
     expect(await screen.findByRole('heading', { name: 'Issue not found' })).toBeInTheDocument()
     expect(getIssueWatchers).not.toHaveBeenCalled()
     expect(screen.queryByRole('button', { name: /watch issue/i })).toBeNull()
+  })
+
+  it('opens the protected Issue Details route from a notification and handles lost access', async () => {
+    vi.mocked(getIssue).mockRejectedValueOnce(new ApiError(404, 'ISSUE_NOT_FOUND', 'Issue not found'))
+    renderWatching('/issues')
+    fireEvent.click(screen.getByRole('button', { name: 'Notifications' }))
+    fireEvent.click(await screen.findByRole('link', { name: /DEMO-1 A new comment was added/ }))
+    expect(await screen.findByRole('heading', { name: 'Issue not found' })).toBeInTheDocument()
+    expect(getIssue).toHaveBeenCalledWith(issue.id, expect.any(AbortSignal))
+    expect(screen.queryByRole('heading', { name: issue.title })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Notifications' })).toHaveAttribute('aria-expanded', 'false')
   })
 
   it('removes the control when reloading issue details detects revoked access', async () => {
