@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class ActivityEntryResponse(BaseModel):
@@ -22,3 +22,14 @@ class ActivityResponse(BaseModel):
     items: list[ActivityEntryResponse]
     next_cursor: str | None
     worklog_total_minutes: int | None = None
+
+
+class CommentWrite(BaseModel):
+    body: str = Field(min_length=1, max_length=10_000)
+
+    @field_validator("body")
+    @classmethod
+    def require_non_whitespace(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Comment cannot be empty")
+        return value

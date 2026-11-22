@@ -6,16 +6,25 @@ from uuid import UUID
 import pytest
 from app.api import activity as activity_api
 from app.main import app
+from common.auth import CurrentUser, get_current_user
 from fastapi.testclient import TestClient
 
 ISSUE_ID = UUID("11111111-1111-4111-8111-111111111111")
 ENTRY_ID = UUID("22222222-2222-4222-8222-222222222222")
 ACTOR_ID = UUID("33333333-3333-4333-8333-333333333333")
+CURRENT_USER = CurrentUser(id=ACTOR_ID, username="alice")
 
 
 @pytest.fixture
 def client():
+    app.dependency_overrides[get_current_user] = lambda: CURRENT_USER
     return TestClient(app)
+
+
+@pytest.fixture(autouse=True)
+def clear_dependency_overrides():
+    yield
+    app.dependency_overrides.clear()
 
 
 @pytest.fixture
@@ -64,6 +73,71 @@ def test_get_activity_returns_serialized_entries(
         "to": "In Progress",
     }
     assert body["next_cursor"] is None
+
+
+def test_activity_requires_signed_in_user():
+    response = TestClient(app).get(f"/api/issues/{ISSUE_ID}/activity")
+    assert response.status_code == 401
+
+
+def test_create_comment_uses_signed_in_user(client, timeline_entry, monkeypatch):
+    timeline_entry.entry_type = "comment"
+    timeline_entry.body = "**Hello**"
+    mock_session(monkeypatch)
+    create = MagicMock(return_value=timeline_entry)
+    monkeypatch.setattr(activity_api, "create_comment", create)
+
+    response = client.post(
+        f"/api/issues/{ISSUE_ID}/comments",
+        json={"body": "**Hello**"},
+    )
+
+    assert response.status_code == 201
+    assert response.json()["type"] == "comment"
+    assert response.json()["body"] == "**Hello**"
+    assert create.call_args.kwargs == {
+        "issue_id": ISSUE_ID,
+        "actor_id": ACTOR_ID,
+        "body": "**Hello**",
+    }
+
+
+@pytest.mark.parametrize("body", ["", "   ", "\n\t"])
+def test_create_comment_rejects_empty_body(client, body):
+    response = client.post(
+        f"/api/issues/{ISSUE_ID}/comments",
+        json={"body": body},
+    )
+    assert response.status_code == 422
+
+
+def test_edit_comment_rejects_non_owner(client, monkeypatch):
+    mock_session(monkeypatch)
+
+    def reject_owner(*args, **kwargs):
+        raise activity_api.CommentNotOwnedError
+
+    monkeypatch.setattr(activity_api, "update_comment", reject_owner)
+    response = client.patch(
+        f"/api/comments/{ENTRY_ID}",
+        json={"body": "changed"},
+    )
+
+    assert response.status_code == 403
+    assert response.json()["code"] == "COMMENT_FORBIDDEN"
+
+
+def test_delete_comment_returns_not_found(client, monkeypatch):
+    mock_session(monkeypatch)
+
+    def missing_comment(*args, **kwargs):
+        raise activity_api.CommentNotFoundError
+
+    monkeypatch.setattr(activity_api, "delete_comment", missing_comment)
+    response = client.delete(f"/api/comments/{ENTRY_ID}")
+
+    assert response.status_code == 404
+    assert response.json()["code"] == "COMMENT_NOT_FOUND"
 
 
 def test_invalid_cursor_returns_422(client, monkeypatch):
