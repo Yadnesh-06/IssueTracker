@@ -1,4 +1,5 @@
 from typing import Annotated
+from uuid import UUID
 
 from common.auth import CurrentUser, get_current_user
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -8,8 +9,11 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.models import Project
+from app.models import Project, ProjectMember
 from app.schemas import ProjectCreate, ProjectResponse
+from app.schemas.project_member import ProjectMemberCreate, ProjectMemberResponse
+from app.services.auth_client import AuthServiceUnavailableError, validate_active_user
+from app.services.project_access import find_membership, require_project_member
 
 router = APIRouter(
     prefix="/projects",
@@ -37,6 +41,10 @@ def create_project(
     db.add(project)
 
     try:
+        db.flush()
+        db.add(
+            ProjectMember(project_id=project.id, user_id=current_user.id, role="admin")
+        )
         db.commit()
         db.refresh(project)
     except IntegrityError as exc:
@@ -74,3 +82,94 @@ def get_projects(
     ).all()
 
     return projects
+
+
+@router.get("/{project_id}/members", response_model=list[ProjectMemberResponse])
+def list_project_members(
+    project_id: UUID,
+    current_user: Annotated[CurrentUser, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+):
+    require_project_member(db, project_id, current_user.id)
+    return db.scalars(
+        select(ProjectMember)
+        .where(ProjectMember.project_id == project_id)
+        .order_by(ProjectMember.role, ProjectMember.added_at, ProjectMember.id)
+    ).all()
+
+
+@router.post(
+    "/{project_id}/members", response_model=ProjectMemberResponse, status_code=201
+)
+def add_project_member(
+    project_id: UUID,
+    data: ProjectMemberCreate,
+    current_user: Annotated[CurrentUser, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+):
+    require_project_member(db, project_id, current_user.id, admin=True)
+    duplicate = HTTPException(
+        409,
+        detail={"code": "MEMBER_EXISTS", "message": "User is already a project member"},
+    )
+    if find_membership(db, project_id, data.user_id):
+        raise duplicate
+    try:
+        active = validate_active_user(data.user_id)
+    except AuthServiceUnavailableError as exc:
+        raise HTTPException(
+            503,
+            detail={
+                "code": "AUTH_SERVICE_UNAVAILABLE",
+                "message": "Unable to validate user",
+            },
+        ) from exc
+    if not active:
+        raise HTTPException(
+            422,
+            detail={
+                "code": "INVALID_MEMBER",
+                "message": "User must be an active registered user",
+            },
+        )
+    membership = ProjectMember(
+        project_id=project_id, user_id=data.user_id, role="member"
+    )
+    db.add(membership)
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        if (
+            isinstance(exc.orig, UniqueViolation)
+            and exc.orig.diag.constraint_name == "uq_project_members_project_user"
+        ):
+            raise duplicate from exc
+        raise
+    return membership
+
+
+@router.delete("/{project_id}/members/{user_id}", status_code=204)
+def remove_project_member(
+    project_id: UUID,
+    user_id: UUID,
+    current_user: Annotated[CurrentUser, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+):
+    require_project_member(db, project_id, current_user.id, admin=True)
+    membership = find_membership(db, project_id, user_id)
+    if membership is None:
+        raise HTTPException(
+            404,
+            detail={"code": "MEMBER_NOT_FOUND", "message": "Project member not found"},
+        )
+    if membership.role == "admin":
+        raise HTTPException(
+            409,
+            detail={
+                "code": "ADMIN_REMOVAL_FORBIDDEN",
+                "message": "Project admin cannot be removed",
+            },
+        )
+    db.delete(membership)
+    db.commit()

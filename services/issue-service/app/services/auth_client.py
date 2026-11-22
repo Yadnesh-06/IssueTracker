@@ -20,6 +20,14 @@ def validate_assignee(assignee_id: UUID) -> bool:
     if cached is not None:
         return cached
 
+    active = validate_active_user(assignee_id)
+
+    with _cache_lock:
+        _assignee_cache[assignee_id] = active
+    return active
+
+
+def validate_active_user(user_id: UUID) -> bool:
     auth_url = os.getenv("AUTH_INTERNAL_URL")
     token = os.getenv("INTERNAL_SERVICE_TOKEN")
     if not auth_url or not token:
@@ -27,7 +35,7 @@ def validate_assignee(assignee_id: UUID) -> bool:
 
     try:
         response = httpx.get(
-            f"{auth_url.rstrip('/')}/internal/users/{assignee_id}",
+            f"{auth_url.rstrip('/')}/internal/users/{user_id}",
             headers={"X-Service-Token": token},
             timeout=2.0,
         )
@@ -39,16 +47,13 @@ def validate_assignee(assignee_id: UUID) -> bool:
             if (
                 response.status_code != 200
                 or not isinstance(data, dict)
-                or data.get("id") != str(assignee_id)
+                or data.get("id") != str(user_id)
                 or data.get("status") not in ("active", "disabled", "deleted")
             ):
                 raise AuthServiceUnavailableError("Invalid response from Auth Service")
             active = data["status"] == "active"
     except (httpx.HTTPError, httpx.InvalidURL, ValueError) as exc:
         raise AuthServiceUnavailableError(
-            "Auth Service could not validate assignee"
+            "Auth Service could not validate user"
         ) from exc
-
-    with _cache_lock:
-        _assignee_cache[assignee_id] = active
     return active
