@@ -236,6 +236,7 @@ export function BoardPage() {
                           <IssueCard
                             key={issue.id}
                             issue={issue}
+                            projectId={projectId!}
                             assigneeName={assignees.nameOf(issue.assignee_id) ?? undefined}
                             onMoveUp={index > 0 ? () => moveIssue(issue.id, columnIssues[index - 1].id, 'before') : undefined}
                             onMoveDown={index < columnIssues.length - 1 ? () => moveIssue(issue.id, columnIssues[index + 1].id, 'after') : undefined}
@@ -287,6 +288,7 @@ export function BoardPage() {
                         <IssueCard
                           key={issue.id}
                           issue={issue}
+                          projectId={projectId!}
                           assigneeName={assignees.nameOf(issue.assignee_id) ?? undefined}
                           onMoveUp={index > 0 ? () => moveIssue(issue.id, columnIssues[index - 1].id, 'before') : undefined}
                           onMoveDown={index < columnIssues.length - 1 ? () => moveIssue(issue.id, columnIssues[index + 1].id, 'after') : undefined}

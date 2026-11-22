@@ -19,6 +19,7 @@ from app.models import IssuePriority, IssueStatus, IssueType
 from app.schemas.issue import (
     IssueCreate,
     IssueDetail,
+    IssueLinkCreate,
     IssueListResponse,
     IssuePatch,
     IssueRankResponse,
@@ -28,7 +29,9 @@ from app.schemas.issue import (
 )
 from app.services.auth_client import AuthServiceUnavailableError
 from app.services.issue_service import (
+    DuplicateIssueLinkError,
     InvalidAssigneeError,
+    InvalidIssueLinkError,
     InvalidIssueUpdateError,
     InvalidParentIssueError,
     InvalidRankMoveError,
@@ -39,7 +42,9 @@ from app.services.issue_service import (
     ParentIssueNotFoundError,
     ProjectNotFoundError,
     create_issue,
+    create_issue_link,
     delete_issue,
+    delete_issue_link,
     get_issue_details,
     list_issues,
     rank_issue,
@@ -403,3 +408,69 @@ def create_issue_endpoint(
                 "message": "Unable to validate assignee",
             },
         ) from exc
+
+@router.post("/{issue_id}/links", response_model=IssueDetail)
+def create_issue_link_endpoint(
+    issue_id: UUID,
+    data: IssueLinkCreate,
+    _current_user: Annotated[CurrentUser, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+) -> IssueDetail:
+    try:
+        create_issue_link(
+            db,
+            issue_id,
+            data.linked_issue_id,
+            data.link_type,
+        )
+    except IssueNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"code": "ISSUE_NOT_FOUND", "message": "Issue not found"},
+        ) from exc
+    except InvalidIssueLinkError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail={
+                "code": "INVALID_ISSUE_LINK",
+                "message": "Issues must be different and belong to the same project",
+            },
+        ) from exc
+    except DuplicateIssueLinkError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "code": "DUPLICATE_ISSUE_LINK",
+                "message": "These issues are already linked",
+            },
+        ) from exc
+
+    details = get_issue_details(db, issue_id)
+    if details is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"code": "ISSUE_NOT_FOUND", "message": "Issue not found"},
+        )
+    return details
+
+
+@router.delete(
+    "/{issue_id}/links/{linked_issue_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    response_class=Response,
+)
+def delete_issue_link_endpoint(
+    issue_id: UUID,
+    linked_issue_id: UUID,
+    _current_user: Annotated[CurrentUser, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+) -> Response:
+    try:
+        delete_issue_link(db, issue_id, linked_issue_id)
+    except IssueNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"code": "ISSUE_LINK_NOT_FOUND", "message": "Issue link not found"},
+        ) from exc
+
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

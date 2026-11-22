@@ -31,6 +31,10 @@ export const router = createBrowserRouter([
         element: <ProjectsPage />,
       },
       {
+        path: '/projects/:projectId/issues/:issueId',
+        element: <IssueDetailPage />,
+      },
+      {
         path: '/projects/:projectId/backlog',
         element: <BacklogPage />,
       },

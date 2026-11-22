@@ -110,3 +110,96 @@ export async function getProjectIssues({
 
   return items
 }
+
+export interface IssueSubtask {
+  id: string
+  key: string
+  title: string
+  status: IssueStatus
+  assignee_id: string | null
+  type: IssueType
+}
+
+export interface IssueLink {
+  linked_issue_id: string
+  linked_issue_key: string
+  linked_issue_title: string
+  link_type: string
+}
+
+export interface IssueDetail extends IssueListItem {
+  project_id: string
+  parent_key: string | null
+  description: string | null
+  start_date: string | null
+  created_at: string
+  subtasks: IssueSubtask[]
+  issue_links: IssueLink[]
+}
+
+export interface CreateIssueInput {
+  project_id: string
+  type: IssueType
+  title: string
+  description?: string | null
+  priority?: IssuePriority
+  parent_id?: string | null
+  labels?: string[]
+  story_points?: number | null
+  start_date?: string | null
+  due_date?: string | null
+}
+
+export interface UpdateIssueInput {
+  labels?: string[]
+  story_points?: number | null
+  start_date?: string | null
+  due_date?: string | null
+}
+
+export function getIssue(issueId: string): Promise<IssueDetail> {
+  return apiFetch<IssueDetail>(`/api/issues/${issueId}`)
+}
+
+export function createIssue(
+  input: CreateIssueInput,
+): Promise<IssueListItem> {
+  return apiFetch<IssueListItem>('/api/issues', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  })
+}
+
+export function updateIssue(
+  issueId: string,
+  input: UpdateIssueInput,
+): Promise<IssueDetail> {
+  return apiFetch<IssueDetail>(`/api/issues/${issueId}`, {
+    method: 'PATCH',
+    body: JSON.stringify(input),
+  })
+}
+
+
+export function createIssueLink(
+  issueId: string,
+  linkedIssueId: string,
+  linkType: 'blocks' | 'relates_to' | 'duplicates',
+): Promise<IssueDetail> {
+  return apiFetch<IssueDetail>(`/api/issues/${issueId}/links`, {
+    method: 'POST',
+    body: JSON.stringify({
+      linked_issue_id: linkedIssueId,
+      link_type: linkType,
+    }),
+  })
+}
+
+export function deleteIssueLink(
+  issueId: string,
+  linkedIssueId: string,
+): Promise<void> {
+  return apiFetch<void>(`/api/issues/${issueId}/links/${linkedIssueId}`, {
+    method: 'DELETE',
+  })
+}

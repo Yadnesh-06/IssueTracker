@@ -265,6 +265,10 @@ def test_get_issue_details_includes_parent_key_and_subtasks():
             "app.services.issue_service.get_issue_subtasks",
             return_value=[subtask],
         ),
+        patch(
+            "app.services.issue_service.get_issue_links",
+            return_value=[],
+        ),
     ):
         details = get_issue_details(db, issue.id)
 
