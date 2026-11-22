@@ -496,6 +496,130 @@ body {
   margin: 0;
 }
 
+.issue-parent-link {
+  margin: 0.85rem 0;
+  color: #697286;
+  font-size: 0.84rem;
+}
+
+.issue-parent-link a,
+.subtask-title a {
+  color: #4c59d6;
+  text-decoration: none;
+}
+
+.issue-parent-link a:hover,
+.subtask-title a:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.issue-subtasks {
+  margin-top: 1.5rem;
+  border: 1px solid #e4e7ef;
+  border-radius: 16px;
+  background: #fff;
+  padding: clamp(1.1rem, 4vw, 1.75rem);
+}
+
+.issue-subtasks-heading,
+.subtask-create-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.issue-subtasks-heading h2 {
+  margin: 0;
+  color: #17213a;
+  font-size: 1.25rem;
+}
+
+.issue-subtasks-heading h2 span {
+  margin-left: 0.25rem;
+  color: #7a8499;
+  font-size: 0.9rem;
+  font-weight: 500;
+}
+
+.subtask-create-form {
+  display: grid;
+  gap: 0.8rem;
+  margin: 1.1rem 0;
+  border: 1px solid #e7e9f0;
+  border-radius: 12px;
+  background: #fafbfe;
+  padding: 1rem;
+}
+
+.subtask-create-form label {
+  display: grid;
+  gap: 0.35rem;
+  color: #59647a;
+  font-size: 0.78rem;
+  font-weight: 650;
+}
+
+.subtask-create-form input,
+.subtask-create-form select {
+  width: 100%;
+  border: 1px solid #d9deea;
+  border-radius: 8px;
+  background: #fff;
+  color: #26324a;
+  font: inherit;
+  padding: 0.6rem 0.7rem;
+}
+
+.subtask-form-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.8rem;
+}
+
+.subtask-create-footer span {
+  color: #7a8499;
+  font-size: 0.75rem;
+}
+
+.subtask-list {
+  display: grid;
+  margin-top: 1rem;
+}
+
+.subtask-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 115px 90px minmax(100px, 150px);
+  align-items: center;
+  gap: 0.75rem;
+  border-top: 1px solid #edf0f5;
+  padding: 0.8rem 0;
+}
+
+.subtask-title {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  min-width: 0;
+  color: #344057;
+  font-size: 0.84rem;
+}
+
+.subtask-title a {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.subtask-assignee {
+  overflow: hidden;
+  color: #697286;
+  font-size: 0.78rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .issue-activity {
   margin-top: 2rem;
   border: 1px solid #e4e7ef;
@@ -882,6 +1006,19 @@ body {
 
   .worklog-fields {
     grid-template-columns: 1fr;
+  }
+
+  .subtask-row {
+    grid-template-columns: minmax(0, 1fr) 90px;
+  }
+
+  .subtask-title {
+    grid-column: 1 / -1;
+  }
+
+  .subtask-create-footer {
+    align-items: flex-start;
+    flex-direction: column;
   }
 
   .timeline-form-footer > div {

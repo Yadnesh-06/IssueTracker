@@ -34,8 +34,18 @@ export interface IssueDetail extends IssueListItem {
     title: string
     status: IssueStatus
     assignee_id: string | null
+    priority: IssuePriority
     type: IssueType
   }>
+}
+
+export interface IssueCreateRequest {
+  project_id: string
+  type: IssueType
+  title: string
+  priority: IssuePriority
+  assignee_id?: string | null
+  parent_id?: string | null
 }
 
 interface IssueListResponse {
@@ -77,6 +87,13 @@ export function updateIssueStatus(
 
 export function getIssueDetails(issueId: string): Promise<IssueDetail> {
   return apiFetch<IssueDetail>(`/api/issues/${issueId}`)
+}
+
+export function createIssue(data: IssueCreateRequest): Promise<{ id: string; key: string }> {
+  return apiFetch<{ id: string; key: string }>('/api/issues', {
+    method: 'POST',
+    body: JSON.stringify(data),
+  })
 }
 
 export async function getProjectIssues({
