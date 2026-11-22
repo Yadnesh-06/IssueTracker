@@ -111,9 +111,12 @@ def test_update_own_display_name(client, db_session):
 
     assert updated_user.display_name == "Updated Name"
 
-    event = db_session.scalar(
-        select(OutboxEvent).where(OutboxEvent.type == "user.updated")
-    )
+    event = db_session.execute(
+        select(OutboxEvent).where(
+            OutboxEvent.type == "user.updated",
+            OutboxEvent.payload["payload"]["user_id"].as_string() == str(user.id),
+        )
+    ).scalar_one()
 
     assert event is not None
     assert event.payload["type"] == "user.updated"

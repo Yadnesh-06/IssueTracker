@@ -1,50 +1,25 @@
 import os
+import subprocess
+import sys
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from threading import Event
 from time import sleep
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 from uuid import uuid4
 
+import pika
 import pytest
 from app import worker
-from app.database import Base
 from app.models import Notification, ProcessedEvent, Recipient, Watcher
 from app.repositories.processed_event_repository import claim_event
 from app.services.notification_recipient_service import (
     select_notification_recipients,
 )
-from common.events import build_event
-from sqlalchemy import create_engine, delete, select
-from sqlalchemy.engine import make_url
+from common.events import EventEnvelope, build_event
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
-
-
-@pytest.fixture(scope="module")
-def test_engine():
-    database_url = os.getenv("TEST_NOTIFICATION_DATABASE_URL")
-
-    if not database_url:
-        pytest.skip(
-            "TEST_NOTIFICATION_DATABASE_URL is not configured"
-        )
-
-    url = make_url(database_url)
-
-    if url.get_backend_name() != "postgresql":
-        pytest.fail("These tests require PostgreSQL")
-
-    if url.database != "notify_us044_test":
-        pytest.fail("Refusing to use a non-test database")
-
-    engine = create_engine(database_url)
-
-    # Create tables in the isolated test database.
-    Base.metadata.create_all(engine)
-
-    yield engine
-
-    engine.dispose()
 
 
 @pytest.fixture
@@ -86,9 +61,7 @@ def test_duplicate_event_claim_is_rejected(db_session):
     assert claim_event(db_session, event_id) is False
 
     stored_events = db_session.scalars(
-        select(ProcessedEvent).where(
-            ProcessedEvent.event_id == event_id
-        )
+        select(ProcessedEvent).where(ProcessedEvent.event_id == event_id)
     ).all()
 
     assert len(stored_events) == 1
@@ -174,9 +147,7 @@ def test_concurrent_event_claims_only_one_succeeds(test_engine):
 
         with Session(test_engine) as session:
             stored = session.scalars(
-                select(ProcessedEvent).where(
-                    ProcessedEvent.event_id == event_id
-                )
+                select(ProcessedEvent).where(ProcessedEvent.event_id == event_id)
             ).all()
 
             assert len(stored) == 1
@@ -184,9 +155,7 @@ def test_concurrent_event_claims_only_one_succeeds(test_engine):
     finally:
         with Session(test_engine) as cleanup:
             cleanup.execute(
-                delete(ProcessedEvent).where(
-                    ProcessedEvent.event_id == event_id
-                )
+                delete(ProcessedEvent).where(ProcessedEvent.event_id == event_id)
             )
             cleanup.commit()
 
@@ -283,9 +252,7 @@ def test_real_worker_persists_notifications_without_duplicates(
             event.model_dump_json().encode(),
         )
 
-        channel.basic_ack.assert_called_once_with(
-            delivery_tag=123
-        )
+        channel.basic_ack.assert_called_once_with(delivery_tag=123)
         channel.basic_nack.assert_not_called()
         channel.basic_reject.assert_not_called()
 
@@ -333,9 +300,7 @@ def test_real_worker_persists_notifications_without_duplicates(
 
         with Session(test_engine) as session:
             notifications = session.scalars(
-                select(Notification).where(
-                    Notification.issue_id == issue_id
-                )
+                select(Notification).where(Notification.issue_id == issue_id)
             ).all()
 
             processed = session.scalars(
@@ -352,10 +317,7 @@ def test_real_worker_persists_notifications_without_duplicates(
         assert len(processed) == 2
         assert len(notifications) == 3
 
-        result = {
-            (n.recipient_id, n.type)
-            for n in notifications
-        }
+        result = {(n.recipient_id, n.type) for n in notifications}
 
         assert result == {
             (watcher_id, "status_changed"),
@@ -363,19 +325,14 @@ def test_real_worker_persists_notifications_without_duplicates(
             (mentioned_id, "mention"),
         }
 
-        assert all(
-            n.recipient_id not in {actor_id, inactive_id}
-            for n in notifications
-        )
+        assert all(n.recipient_id not in {actor_id, inactive_id} for n in notifications)
 
         assert all(n.issue_key == "TEST-44" for n in notifications)
 
     finally:
         with Session(test_engine) as cleanup:
             cleanup.execute(
-                delete(Notification).where(
-                    Notification.issue_id == issue_id
-                )
+                delete(Notification).where(Notification.issue_id == issue_id)
             )
             cleanup.execute(
                 delete(ProcessedEvent).where(
@@ -387,11 +344,7 @@ def test_real_worker_persists_notifications_without_duplicates(
                     )
                 )
             )
-            cleanup.execute(
-                delete(Watcher).where(
-                    Watcher.issue_id == issue_id
-                )
-            )
+            cleanup.execute(delete(Watcher).where(Watcher.issue_id == issue_id))
             cleanup.execute(
                 delete(Recipient).where(
                     Recipient.user_id.in_(
@@ -405,3 +358,119 @@ def test_real_worker_persists_notifications_without_duplicates(
                 )
             )
             cleanup.commit()
+
+
+def test_activity_comment_publish_and_broker_redelivery(test_engine, monkeypatch):
+    broker_url = os.getenv("TEST_COMMENT_RABBITMQ_URL")
+    if not broker_url:
+        pytest.skip("TEST_COMMENT_RABBITMQ_URL is not configured")
+    parameters = pika.URLParameters(broker_url)
+    if parameters.host != "127.0.0.1" or parameters.port <= 10000:
+        pytest.fail("Use an isolated RabbitMQ broker on a random loopback port")
+
+    issue_id, comment_id, author_id, watcher_id = (uuid4() for _ in range(4))
+    event_id = None
+    try:
+        with Session(test_engine) as setup, setup.begin():
+            setup.add(Recipient(user_id=watcher_id, status="active"))
+            setup.add(Watcher(issue_id=issue_id, user_id=watcher_id))
+
+        monkeypatch.setattr(worker, "engine", test_engine)
+        activity_service = Path(__file__).resolve().parents[2] / "activity-service"
+        with pika.BlockingConnection(parameters) as connection:
+            channel = connection.channel()
+            channel.exchange_declare(exchange="tracker.events", exchange_type="topic", durable=True)
+            queue = channel.queue_declare("", exclusive=True).method.queue
+            channel.queue_bind(queue, "tracker.events", routing_key="comment.added")
+
+            subprocess.run(
+                [
+                    sys.executable, "-c",
+                    (
+                        "from types import SimpleNamespace\n"
+                        "from sys import argv\n"
+                        "from app.services.comment_service import publish_comment_added\n"
+                        "issue, comment, author = argv[1:]\n"
+                        "publish_comment_added(SimpleNamespace(issue_id=issue, id=comment, "
+                        "actor_id=author, body='Test comment'), 'TEST-87')"
+                    ),
+                    str(issue_id), str(comment_id), str(author_id),
+                ],
+                cwd=activity_service,
+                env={**os.environ, "RABBITMQ_URL": broker_url},
+                check=True,
+                timeout=15,
+            )
+            method, properties, body = channel.basic_get(queue)
+            assert method is not None
+            envelope = EventEnvelope.model_validate_json(body)
+            event_id = envelope.event_id
+            assert properties.message_id == str(envelope.event_id)
+
+            # Process and commit, then drop the channel before the broker gets the ACK.
+            unconfirmed = MagicMock()
+            worker.process_message(unconfirmed, method, properties, body)
+            unconfirmed.basic_ack.assert_called_once_with(delivery_tag=method.delivery_tag)
+            channel.close()
+
+            channel = connection.channel()
+            method, properties, body = channel.basic_get(queue)
+            assert method is not None and method.redelivered
+            worker.process_message(channel, method, properties, body)
+            assert channel.basic_get(queue)[0] is None
+
+        with Session(test_engine) as session:
+            notification = session.scalars(select(Notification).filter_by(issue_id=issue_id)).one()
+            assert notification.recipient_id == watcher_id
+            assert notification.actor_id == author_id
+            assert notification.issue_key == "TEST-87"
+            assert notification.data["comment_id"] == str(comment_id)
+            assert session.get(ProcessedEvent, envelope.event_id) is not None
+    finally:
+        with Session(test_engine) as cleanup, cleanup.begin():
+            cleanup.execute(delete(Notification).where(Notification.issue_id == issue_id))
+            if event_id is not None:
+                cleanup.execute(delete(ProcessedEvent).where(ProcessedEvent.event_id == event_id))
+            cleanup.execute(delete(Watcher).where(Watcher.issue_id == issue_id))
+            cleanup.execute(delete(Recipient).where(Recipient.user_id == watcher_id))
+
+
+def test_private_notifications_filtered_before_limit_and_count(db_session, monkeypatch):
+    from app.services import notification_service
+
+    recipient_id = uuid4()
+    visible_issue, hidden_issue = uuid4(), uuid4()
+    for issue_id in (visible_issue, hidden_issue):
+        db_session.add(
+            Notification(
+                recipient_id=recipient_id,
+                issue_id=issue_id,
+                issue_key="PRIVATE-1",
+                actor_id=uuid4(),
+                type="comment",
+            )
+        )
+    db_session.flush()
+
+    allowed = {visible_issue}
+    monkeypatch.setattr(
+        notification_service,
+        "accessible_issues",
+        lambda issue_ids, _: set(issue_ids) & allowed,
+    )
+    args = {"user_id": recipient_id, "authorization": "Bearer test-token"}
+    listed = notification_service.list_user_notifications(db_session, limit=1, **args)
+    assert [notification.issue_id for notification in listed] == [visible_issue]
+    assert notification_service.get_unread_count(db_session, **args) == 1
+
+    allowed.clear()
+    assert notification_service.list_user_notifications(db_session, **args) == []
+    assert notification_service.get_unread_count(db_session, **args) == 0
+    assert (
+        len(
+            db_session.scalars(
+                select(Notification).where(Notification.recipient_id == recipient_id)
+            ).all()
+        )
+        == 2
+    )

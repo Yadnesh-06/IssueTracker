@@ -1,24 +1,28 @@
-import { useContext, useState } from 'react'
+import { useContext, useEffect, useRef, useState, type SubmitEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Link, useLocation, useParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 
 import {
   createIssue,
   createIssueLink,
+  deleteIssue,
   deleteIssueLink,
   getProjectIssues,
+  issueAssignmentPriorities,
+  issueTypes,
   updateIssue,
   type IssueDetail as Issue,
-  type IssuePriority,
+  type IssueAssignmentPriority,
   type IssueType,
 } from '../../api/issues'
-import { useUsers } from '../../hooks/useUsers'
+import { IssueAssignee } from './IssueAssignee'
 import { useAssigneeNames } from '../projects/useAssigneeNames'
 import { ActivityTimeline } from './ActivityTimeline'
 import { refreshIssueActivityAfterIssueUpdate } from './activityRefresh'
 
 import { ApiError } from '../../api/ApiError'
 import { AuthContext } from '../../auth/authContextValue'
+import { WatchControl } from '../../components/WatchControl'
 import { WorkError } from '../../components/WorkError'
 import { IssuePriorityBadge, IssueStatusBadge, IssueTypeBadge } from './IssueBadges'
 import { issueDetailQuery } from './issueDetailQuery'
@@ -27,14 +31,16 @@ import { MarkdownContent } from './MarkdownContent'
 export function IssueDetailPage() {
   const { issueId = '', projectId } = useParams()
   const { state } = useLocation()
-  const { data: issue, isPending, error, refetch } = useQuery(issueDetailQuery(issueId))
-  const projectPath = issue ? `/issues?project=${encodeURIComponent(issue.project_id)}` : '/issues'
+  const { data: issue, isFetchedAfterMount, error, refetch } = useQuery(issueDetailQuery(issueId))
+  const projectPath = issue && isFetchedAfterMount && !error
+    ? `/issues?project=${encodeURIComponent(issue.project_id)}`
+    : '/issues'
   const backlogPath = projectId ? `/projects/${encodeURIComponent(projectId)}/backlog` : undefined
   const listPath = state?.listPath ?? backlogPath ?? projectPath
 
-  if (isPending) return <p className="work-panel work-state" role="status">Loading issue…</p>
-  if (!issue) {
-    const notFound = error instanceof ApiError && error.status === 404
+  if (!isFetchedAfterMount && !error) return <p className="work-panel work-state" role="status">Loading issue…</p>
+  const notFound = error instanceof ApiError && error.status === 404
+  if (!issue || error) {
     return (
       <>
         <nav className="work-breadcrumb" aria-label="Breadcrumb"><Link to={listPath}>Back to issues</Link></nav>
@@ -45,22 +51,94 @@ export function IssueDetailPage() {
     )
   }
 
-  return <IssueDetail key={issue.id} issue={issue} listPath={listPath} projectPath={projectPath}
-    refreshError={error} retry={() => void refetch()} />
+  return <IssueDetail key={issue.id} issue={issue} listPath={listPath} projectPath={projectPath} />
 }
 
-function IssueDetail({ issue, listPath, projectPath, refreshError, retry }: {
+function DeleteIssueDialog({ issue, projectPath, close }: {
+  issue: Issue
+  projectPath: string
+  close: () => void
+}) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const submitting = useRef(false)
+  const queryClient = useQueryClient()
+  const navigate = useNavigate()
+  const mutation = useMutation({
+    mutationFn: () => deleteIssue(issue.id),
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.cancelQueries({ queryKey: ['issue'] }),
+        queryClient.cancelQueries({ queryKey: ['issues'] }),
+      ])
+      navigate(projectPath, { replace: true })
+      queryClient.removeQueries({ queryKey: ['issue', issue.id], exact: true })
+      queryClient.removeQueries({ queryKey: ['issues'] })
+      void queryClient.invalidateQueries({ queryKey: ['issue'], refetchType: 'none' })
+      void queryClient.invalidateQueries({ queryKey: ['project-status-board', issue.project_id] })
+    },
+    onSettled: () => { submitting.current = false },
+  })
+
+  useEffect(() => {
+    if (dialog.current && !dialog.current.open) dialog.current.showModal()
+  }, [])
+
+  function dismiss() {
+    if (submitting.current) return
+    dialog.current?.close()
+    close()
+  }
+
+  function submit(event: SubmitEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (submitting.current) return
+    submitting.current = true
+    mutation.mutate()
+  }
+
+  const errorMessage = mutation.error instanceof ApiError && mutation.error.status === 403
+    ? 'Only the issue reporter can delete this issue.'
+    : mutation.error instanceof ApiError && mutation.error.status === 409
+      ? 'Issues with subtasks cannot be deleted. Remove the subtasks first.'
+      : 'Unable to delete the issue. Please try again.'
+
+  return (
+    <dialog ref={dialog} className="work-dialog" aria-labelledby="delete-issue-title"
+      aria-describedby="delete-issue-description" onCancel={(event) => {
+        event.preventDefault()
+        dismiss()
+      }}>
+      <div className="work-dialog-heading"><h2 id="delete-issue-title">Delete Issue</h2></div>
+      <form className="work-form" onSubmit={submit}>
+        <div className="work-dialog-body">
+          <p id="delete-issue-description">
+            Permanently delete {issue.key}? Its comments, worklogs, activity history, and issue links will also be removed.
+          </p>
+          {mutation.isError && <p className="work-error" role="alert">{errorMessage}</p>}
+        </div>
+        <div className="work-actions work-dialog-actions">
+          <button type="button" disabled={mutation.isPending} onClick={dismiss} autoFocus>Cancel</button>
+          <button className="work-primary" type="submit" disabled={mutation.isPending}>
+            {mutation.isPending ? 'Deleting…' : 'Delete Issue'}
+          </button>
+        </div>
+      </form>
+    </dialog>
+  )
+}
+
+function IssueDetail({ issue, listPath, projectPath }: {
   issue: Issue
   listPath: string
   projectPath: string
-  refreshError: Error | null
-  retry: () => void
 }) {
   const auth = useContext(AuthContext)
   const queryClient = useQueryClient()
   const issueId = issue.id
   const issueLinks = issue.issue_links ?? []
   const projectId = issue.project_id
+  const deleteTrigger = useRef<HTMLButtonElement>(null)
+  const [deleteOpen, setDeleteOpen] = useState(false)
 
   const issuesQuery = useQuery({
     queryKey: ['issues', { project: projectId, sprint: 'all' }],
@@ -73,18 +151,16 @@ function IssueDetail({ issue, listPath, projectPath, refreshError, retry }: {
   const [selectedLabels, setSelectedLabels] = useState(issue.labels)
   const [labelInput, setLabelInput] = useState('')
   const [subtaskTitle, setSubtaskTitle] = useState('')
-  const [subtaskType, setSubtaskType] = useState<IssueType>('task')
-  const [subtaskPriority, setSubtaskPriority] = useState<IssuePriority>('none')
-  const [assigneeSearch, setAssigneeSearch] = useState('')
+  const [subtaskDescription, setSubtaskDescription] = useState('')
+  const [subtaskType, setSubtaskType] = useState<IssueType | ''>('')
+  const [subtaskPriority, setSubtaskPriority] = useState<IssueAssignmentPriority | ''>('')
   const [subtaskAssigneeId, setSubtaskAssigneeId] = useState<string | null>(null)
   const [createSubtaskOpen, setCreateSubtaskOpen] = useState(false)
-  const assigneeResults = useUsers(assigneeSearch)
   const assignees = useAssigneeNames([
     ...(issue.assignee_id ? [issue.assignee_id] : []),
     ...issue.subtasks.map((item) => item.assignee_id).filter((id): id is string => Boolean(id)),
   ])
   const [linkedIssueId, setLinkedIssueId] = useState('')
-  const [linkType, setLinkType] = useState<'blocks' | 'relates_to' | 'duplicates'>('relates_to')
   const [mutationError, setError] = useState('')
 
   const addLabel = (value: string) => {
@@ -166,7 +242,7 @@ function IssueDetail({ issue, listPath, projectPath, refreshError, retry }: {
     mutationFn: () => {
       if (!linkedIssueId) throw new Error('Select an issue to link.')
       if (linkedIssueId === issueId) throw new Error('An issue cannot link to itself.')
-      return createIssueLink(issueId, linkedIssueId, linkType)
+      return createIssueLink(issueId, linkedIssueId)
     },
     onSuccess: async () => {
       setLinkedIssueId('')
@@ -184,8 +260,8 @@ function IssueDetail({ issue, listPath, projectPath, refreshError, retry }: {
 
   const subtaskMutation = useMutation({
     mutationFn: () => {
-      if (!subtaskTitle.trim()) {
-        throw new Error('Subtask title is required.')
+      if (!subtaskTitle.trim() || !subtaskDescription.trim() || !subtaskType || !subtaskPriority) {
+        throw new Error('Enter a subtask title and description, then select a type and priority.')
       }
 
       return createIssue({
@@ -193,15 +269,16 @@ function IssueDetail({ issue, listPath, projectPath, refreshError, retry }: {
         parent_id: issue.id,
         type: subtaskType,
         title: subtaskTitle.trim(),
+        description: subtaskDescription,
         priority: subtaskPriority,
         assignee_id: subtaskAssigneeId,
       })
     },
     onSuccess: async () => {
       setSubtaskTitle('')
-      setSubtaskType('task')
-      setSubtaskPriority('none')
-      setAssigneeSearch('')
+      setSubtaskDescription('')
+      setSubtaskType('')
+      setSubtaskPriority('')
       setSubtaskAssigneeId(null)
       setCreateSubtaskOpen(false)
       setError('')
@@ -238,9 +315,20 @@ function IssueDetail({ issue, listPath, projectPath, refreshError, retry }: {
           <IssueTypeBadge type={issue.type} />
           <h1>{issue.title}</h1>
         </div>
-        <Link className="work-primary" to={`/issues/${encodeURIComponent(issue.id)}/edit`} state={{ listPath }}>Edit issue</Link>
+        <div className="work-actions">
+          <Link className="work-primary" to={`/issues/${encodeURIComponent(issue.id)}/edit`} state={{ listPath }}>Edit issue</Link>
+          {auth?.isAuthenticated && <WatchControl issueId={issue.id} />}
+          {auth?.isAuthenticated && auth.user?.id === issue.reporter_id && (
+            <button ref={deleteTrigger} type="button" className="work-secondary" onClick={() => setDeleteOpen(true)}>
+              Delete Issue
+            </button>
+          )}
+        </div>
       </div>
-      {refreshError && <WorkError error={refreshError} fallback="Unable to refresh issue." retry={retry} />}
+      {deleteOpen && <DeleteIssueDialog issue={issue} projectPath={projectPath} close={() => {
+        setDeleteOpen(false)
+        deleteTrigger.current?.focus()
+      }} />}
       <div className="work-detail">
         <div className="work-detail-main">
           <section className="work-panel">
@@ -288,44 +376,23 @@ function IssueDetail({ issue, listPath, projectPath, refreshError, retry }: {
                   onChange={(event) => setSubtaskTitle(event.target.value)}
                   placeholder="Enter subtask title"
                 />
+                <label htmlFor="subtask-description">Description</label>
+                <textarea id="subtask-description" required value={subtaskDescription}
+                  onChange={(event) => setSubtaskDescription(event.target.value)} />
                 <label htmlFor="subtask-type">Type</label>
-                <select id="subtask-type" value={subtaskType}
-                  onChange={(event) => setSubtaskType(event.target.value as IssueType)}>
-                  <option value="task">Task</option>
-                  <option value="story">Story</option>
-                  <option value="bug">Bug</option>
+                <select id="subtask-type" required value={subtaskType}
+                  onChange={(event) => setSubtaskType(event.target.value as IssueType | '')}>
+                  <option value="" disabled>Select type</option>
+                  {Object.entries(issueTypes).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
                 </select>
                 <label htmlFor="subtask-priority">Priority</label>
-                <select id="subtask-priority" value={subtaskPriority}
-                  onChange={(event) => setSubtaskPriority(event.target.value as IssuePriority)}>
-                  <option value="none">None</option>
-                  <option value="low">Low</option>
-                  <option value="medium">Medium</option>
-                  <option value="high">High</option>
+                <select id="subtask-priority" required value={subtaskPriority}
+                  onChange={(event) => setSubtaskPriority(event.target.value as IssueAssignmentPriority | '')}>
+                  <option value="" disabled>Select priority</option>
+                  {Object.entries(issueAssignmentPriorities).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
                 </select>
-                <label htmlFor="subtask-assignee">Assignee</label>
-                <input id="subtask-assignee" value={assigneeSearch}
-                  onChange={(event) => {
-                    setAssigneeSearch(event.target.value)
-                    setSubtaskAssigneeId(null)
-                  }} placeholder="Search active users" autoComplete="off" />
-                {assigneeSearch.trim().length >= 2 && assigneeResults.data && (
-                  <ul role="listbox" aria-label="Assignee users">
-                    {assigneeResults.data.map((candidate) => (
-                      <li key={candidate.id}>
-                        <button type="button" role="option"
-                          aria-selected={subtaskAssigneeId === candidate.id}
-                          onClick={() => {
-                            setSubtaskAssigneeId(candidate.id)
-                            setAssigneeSearch(candidate.display_name || candidate.username)
-                          }}>
-                          {candidate.display_name || candidate.username} (@{candidate.username})
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-                <button type="submit" disabled={!subtaskTitle.trim() || subtaskMutation.isPending}>
+                <IssueAssignee projectId={issue.project_id} value={subtaskAssigneeId} onChange={setSubtaskAssigneeId} />
+                <button type="submit" disabled={subtaskMutation.isPending}>
                   {subtaskMutation.isPending ? 'Creating...' : 'Create subtask'}
                 </button>
               </form>
@@ -474,17 +541,6 @@ function IssueDetail({ issue, listPath, projectPath, refreshError, retry }: {
                   ))}
               </select>
 
-              <label htmlFor="issue-link-type">Relationship</label>
-              <select
-                id="issue-link-type"
-                value={linkType}
-                onChange={(event) => setLinkType(event.target.value as typeof linkType)}
-              >
-                <option value="relates_to">Relates to</option>
-                <option value="blocks">Blocks</option>
-                <option value="duplicates">Duplicates</option>
-              </select>
-
               <button type="submit" disabled={!linkedIssueId || linkMutation.isPending}>
                 {linkMutation.isPending ? 'Adding...' : 'Add related issue'}
               </button>
@@ -496,7 +552,7 @@ function IssueDetail({ issue, listPath, projectPath, refreshError, retry }: {
           {mutationError && <p className="work-error" role="alert">{mutationError}</p>}
           {updateMutation.isSuccess && <p role="status">Issue updated successfully.</p>}
           {subtaskMutation.isSuccess && <p role="status">Subtask created successfully.</p>}
-          {auth?.isAuthenticated && <ActivityTimeline issueId={issue.id} />}
+          {auth?.isAuthenticated && <ActivityTimeline key={issue.id} issueId={issue.id} />}
         </div>
         <section className="work-panel work-detail-metadata" aria-labelledby="issue-details-title">
           <h2 id="issue-details-title">Details</h2>

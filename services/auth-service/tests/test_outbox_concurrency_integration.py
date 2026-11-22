@@ -1,23 +1,13 @@
 import uuid
 from datetime import UTC, datetime
 
-from app.core.config import get_settings
+from app.database import engine
 from app.models.outbox import OutboxEvent
-from sqlalchemy import create_engine, delete, select, text
-from sqlalchemy.engine import make_url
+from sqlalchemy import delete, select, text
 from sqlalchemy.orm import Session
 
 
 def test_concurrent_workers_do_not_claim_same_event():
-    # Explicitly connect to the dedicated test database.
-    database_url = make_url(
-        get_settings().DATABASE_URL
-    ).set(database="auth_test_db")
-
-    engine = create_engine(
-        database_url,
-        pool_pre_ping=True,
-    )
 
     event_id = uuid.uuid4()
 
@@ -98,12 +88,5 @@ def test_concurrent_workers_do_not_claim_same_event():
 
     finally:
         # Remove only the event created by this test.
-        try:
-            with engine.begin() as connection:
-                connection.execute(
-                    delete(OutboxEvent).where(
-                        OutboxEvent.event_id == event_id
-                    )
-                )
-        finally:
-            engine.dispose()
+        with engine.begin() as connection:
+            connection.execute(delete(OutboxEvent).where(OutboxEvent.event_id == event_id))

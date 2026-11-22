@@ -18,7 +18,7 @@ CURRENT_USER = CurrentUser(id=ACTOR_ID, username="alice")
 @pytest.fixture
 def client():
     app.dependency_overrides[get_current_user] = lambda: CURRENT_USER
-    return TestClient(app)
+    return TestClient(app, headers={"Authorization": "Bearer test-token"})
 
 
 @pytest.fixture(autouse=True)
@@ -45,6 +45,10 @@ def mock_session(monkeypatch):
     session_factory = MagicMock()
     session_factory.return_value.__enter__.return_value = MagicMock()
     monkeypatch.setattr(activity_api, "SessionLocal", session_factory)
+    monkeypatch.setattr(activity_api, "validate_issue", MagicMock())
+    monkeypatch.setattr(
+        activity_api, "get_comment", lambda *args: SimpleNamespace(issue_id=ISSUE_ID)
+    )
 
 
 def test_get_activity_returns_serialized_entries(
@@ -200,3 +204,29 @@ def test_worklog_response_includes_total(client, monkeypatch):
 
     assert response.status_code == 200
     assert response.json()["worklog_total_minutes"] == 90
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "json"),
+    [
+        ("GET", f"/api/issues/{ISSUE_ID}/activity?filter=comments", None),
+        ("GET", f"/api/issues/{ISSUE_ID}/activity?filter=worklog", None),
+        ("GET", f"/api/issues/{ISSUE_ID}/participants", None),
+        ("POST", f"/api/issues/{ISSUE_ID}/worklogs", {"minutes": 30}),
+        ("PATCH", f"/api/comments/{ENTRY_ID}", {"body": "Changed"}),
+        ("DELETE", f"/api/comments/{ENTRY_ID}", None),
+    ],
+)
+def test_private_issue_activity_is_inaccessible(
+    client, monkeypatch, method, path, json
+):
+    mock_session(monkeypatch)
+    monkeypatch.setattr(
+        activity_api,
+        "validate_issue",
+        MagicMock(side_effect=activity_api.IssueNotFoundError),
+    )
+    response = client.request(method, path, json=json)
+    assert response.status_code == 404
+    assert response.json()["code"] == "ISSUE_NOT_FOUND"
+    activity_api.validate_issue.assert_called_once_with(ISSUE_ID, "Bearer test-token")

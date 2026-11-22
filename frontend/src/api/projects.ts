@@ -33,3 +33,33 @@ export async function getProjects(): Promise<Project[]> {
     if (page.length < pageSize) return projects
   }
 }
+
+
+export interface ProjectMember {
+  id: string
+  project_id: string
+  user_id: string
+  role: 'admin' | 'member'
+  added_at: string
+}
+
+function membersPath(projectId: string) {
+  return `/api/projects/${encodeURIComponent(projectId)}/members`
+}
+
+export function getProjectMembers(projectId: string, signal?: AbortSignal) {
+  return apiFetch<ProjectMember[]>(membersPath(projectId), { signal })
+}
+
+export function addProjectMember(projectId: string, userId: string) {
+  return apiFetch<ProjectMember>(membersPath(projectId), {
+    method: 'POST',
+    body: JSON.stringify({ user_id: userId }),
+  })
+}
+
+export function removeProjectMember(projectId: string, userId: string) {
+  return apiFetch<void>(`${membersPath(projectId)}/${encodeURIComponent(userId)}`, {
+    method: 'DELETE',
+  })
+}

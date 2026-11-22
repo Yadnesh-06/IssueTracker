@@ -18,6 +18,7 @@ from app.services.comment_service import (
     CommentNotOwnedError,
     create_comment,
     delete_comment,
+    get_comment,
     publish_comment_added_best_effort,
     update_comment,
 )
@@ -32,6 +33,27 @@ from app.services.worklog_service import create_worklog
 router = APIRouter(tags=["Activity"])
 
 
+def require_issue_access(issue_id: UUID, authorization: str) -> str:
+    try:
+        return validate_issue(issue_id, authorization)
+    except IssueNotFoundError as exc:
+        raise HTTPException(
+            status_code=404,
+            detail={
+                "code": "ISSUE_NOT_FOUND",
+                "message": "Issue not found",
+            },
+        ) from exc
+    except IssueServiceUnavailableError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "code": "ISSUE_SERVICE_UNAVAILABLE",
+                "message": "Unable to validate issue",
+            },
+        ) from exc
+
+
 @router.get(
     "/api/issues/{issue_id}/activity",
     response_model=ActivityResponse,
@@ -39,13 +61,13 @@ router = APIRouter(tags=["Activity"])
 def get_issue_activity(
     issue_id: UUID,
     _current_user: Annotated[CurrentUser, Depends(get_current_user)],
-    filter: Literal["all", "comments", "history", "worklog"] = Query(
-        default="all"
-    ),
+    authorization: Annotated[str, Header()],
+    filter: Literal["all", "comments", "history", "worklog"] = Query(default="all"),
     order: Literal["asc", "desc"] = Query(default="asc"),
     limit: int = Query(default=20, ge=1, le=100),
     cursor: str | None = Query(default=None),
 ):
+    require_issue_access(issue_id, authorization)
     if SessionLocal is None:
         raise HTTPException(
             status_code=503,
@@ -106,24 +128,7 @@ def add_issue_comment(
             },
         )
 
-    try:
-        validate_issue(issue_id, authorization)
-    except IssueNotFoundError as exc:
-        raise HTTPException(
-            status_code=404,
-            detail={
-                "code": "ISSUE_NOT_FOUND",
-                "message": "Issue not found",
-            },
-        ) from exc
-    except IssueServiceUnavailableError as exc:
-        raise HTTPException(
-            status_code=503,
-            detail={
-                "code": "ISSUE_SERVICE_UNAVAILABLE",
-                "message": "Unable to validate issue",
-            },
-        ) from exc
+    issue_key = require_issue_access(issue_id, authorization)
 
     with SessionLocal() as session:
         comment = create_comment(
@@ -133,7 +138,7 @@ def add_issue_comment(
             body=payload.body,
         )
 
-    publish_comment_added_best_effort(comment)
+    publish_comment_added_best_effort(comment, issue_key)
 
     return comment
 
@@ -146,12 +151,15 @@ def edit_issue_comment(
     comment_id: UUID,
     data: CommentWrite,
     current_user: Annotated[CurrentUser, Depends(get_current_user)],
+    authorization: Annotated[str, Header()],
 ):
     if SessionLocal is None:
         raise HTTPException(status_code=503, detail="Database is unavailable")
 
     try:
         with SessionLocal() as session:
+            comment = get_comment(session, comment_id)
+            require_issue_access(comment.issue_id, authorization)
             return update_comment(
                 session,
                 comment_id=comment_id,
@@ -180,12 +188,15 @@ def edit_issue_comment(
 def remove_issue_comment(
     comment_id: UUID,
     current_user: Annotated[CurrentUser, Depends(get_current_user)],
+    authorization: Annotated[str, Header()],
 ) -> Response:
     if SessionLocal is None:
         raise HTTPException(status_code=503, detail="Database is unavailable")
 
     try:
         with SessionLocal() as session:
+            comment = get_comment(session, comment_id)
+            require_issue_access(comment.issue_id, authorization)
             delete_comment(
                 session,
                 comment_id=comment_id,
@@ -217,7 +228,9 @@ def add_issue_worklog(
     issue_id: UUID,
     data: WorklogWrite,
     current_user: Annotated[CurrentUser, Depends(get_current_user)],
+    authorization: Annotated[str, Header()],
 ):
+    require_issue_access(issue_id, authorization)
     if SessionLocal is None:
         raise HTTPException(status_code=503, detail="Database is unavailable")
 
@@ -239,7 +252,9 @@ def add_issue_worklog(
 def get_issue_participants(
     issue_id: UUID,
     _current_user: Annotated[CurrentUser, Depends(get_current_user)],
+    authorization: Annotated[str, Header()],
 ):
+    require_issue_access(issue_id, authorization)
     if SessionLocal is None:
         raise HTTPException(status_code=503, detail="Database is unavailable")
 

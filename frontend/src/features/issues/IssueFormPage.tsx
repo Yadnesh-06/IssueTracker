@@ -2,12 +2,13 @@ import { useState, type SubmitEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useLocation, useNavigate, useOutletContext, useParams } from 'react-router-dom'
 import {
-  createIssue, issuePriorities, issueStatuses, issueTypes, updateIssue,
-  type IssueDetail, type IssueFields, type IssuePatch,
+  createIssue, issueAssignmentPriorities, issueStatuses, issueTypes, updateIssue,
+  type IssueAssignmentPriority, type IssueDetail, type IssueFields, type IssuePatch,
 } from '../../api/issues'
 import type { Project } from '../../api/projects'
 import { ProjectMark } from '../../components/ProjectMark'
 import { WorkError } from '../../components/WorkError'
+import { IssueAssignee } from './IssueAssignee'
 import { issueDetailQuery } from './issueDetailQuery'
 
 function projectIssuesPath(projectId: string) {
@@ -24,17 +25,17 @@ function IssueForm({ projectId, issue, listPath }: { projectId: string; issue?: 
   const queryClient = useQueryClient()
   const [initial] = useState(() => ({
     title: (issue?.title ?? '').replace(/[\r\n]/g, ''),
-    type: issue?.type ?? 'task',
+    type: issue?.type ?? '',
     description: (issue?.description ?? '').replace(/\r\n?/g, '\n'),
-    priority: issue?.priority ?? 'none',
+    priority: issue?.priority ?? '',
     status: issue?.status ?? 'todo',
-    assignee_id: issue?.assignee_id ?? '',
     labels: (issue?.labels.join('\n') ?? '').replace(/\r\n?/g, '\n'),
     story_points: issue?.story_points ?? '',
     start_date: issue?.start_date ?? '',
     due_date: issue?.due_date ?? '',
   }))
-  const [validation, setValidation] = useState<{ field: 'title' | 'dates'; message: string }>()
+  const [assignee, setAssignee] = useState<string | null>(issue?.assignee_id ?? null)
+  const [validation, setValidation] = useState<{ field: 'title' | 'description' | 'type' | 'priority' | 'dates'; message: string }>()
   const mutation = useMutation({
     mutationFn: async (changes: IssuePatch & { parent_id?: string }) => {
       if (issue) {
@@ -43,10 +44,9 @@ function IssueForm({ projectId, issue, listPath }: { projectId: string; issue?: 
         queryClient.setQueryData(['issue', updated.id], updated)
         return updated
       }
-      if (!changes.title || !changes.type) throw new Error('Missing required issue fields')
-      return createIssue({
-        ...changes, project_id: projectId, title: changes.title, type: changes.type,
-      })
+      const { title, type, description, priority } = changes
+      if (!title || !type || !description || !priority) throw new Error('Missing required issue fields')
+      return createIssue({ ...changes, project_id: projectId, title, type, description, priority })
     },
     onSuccess: ({ id, parent_id }) => {
       void queryClient.invalidateQueries({ queryKey: ['issues'] })
@@ -75,9 +75,20 @@ function IssueForm({ projectId, issue, listPath }: { projectId: string; issue?: 
     const points = value('story_points')
     const titleLength = [...title].length
 
-    if (titleLength < 1 || titleLength > 200) {
-      setValidation({ field: 'title', message: 'Enter a title with 1–200 characters.' })
-      event.currentTarget.querySelector<HTMLInputElement>('[name="title"]')?.focus()
+    const description = value('description')
+    const type = value('type') as IssueFields['type']
+    const priority = value('priority') as IssueFields['priority']
+    const invalid = [
+      [(!issue || title !== initial.title) && (!title.trim() || titleLength > 200), 'title', 'Enter a title with 1?200 characters.'],
+      [(!issue || description !== initial.description) && !description.trim(), 'description', 'Enter a description.'],
+      [!Object.hasOwn(issueTypes, type), 'type', 'Select an issue type.'],
+      [(!issue || priority !== initial.priority) && !Object.hasOwn(issueAssignmentPriorities, priority), 'priority', 'Select a priority.'],
+    ] as const
+    const firstError = invalid.find(([invalidField]) => invalidField)
+    if (firstError) {
+      const [, field, message] = firstError
+      setValidation({ field, message })
+      event.currentTarget.querySelector<HTMLElement>(`[name="${field}"]`)?.focus()
       return
     }
     if (start && due && start > due) {
@@ -86,18 +97,16 @@ function IssueForm({ projectId, issue, listPath }: { projectId: string; issue?: 
       return
     }
 
+    if (!event.currentTarget.reportValidity()) return
+
     const changes: IssuePatch & { parent_id?: string } = {}
     if (!issue || title !== initial.title) changes.title = title
-    const type = value('type') as IssueFields['type']
     if (!issue || type !== initial.type) changes.type = type
     const status = value('status') as IssueDetail['status']
     if (issue && status !== initial.status) changes.status = status
-    const priority = value('priority') as IssueFields['priority']
-    if (priority !== initial.priority) changes.priority = priority
-    const description = value('description')
-    if (description !== initial.description) changes.description = description || null
-    const assignee = value('assignee_id').trim()
-    if (assignee !== initial.assignee_id) changes.assignee_id = assignee || null
+    if (priority !== initial.priority) changes.priority = priority as IssueAssignmentPriority
+    if (description !== initial.description) changes.description = description
+    if (assignee !== (issue?.assignee_id ?? null)) changes.assignee_id = assignee
     const labels = value('labels')
     if (labels !== initial.labels) {
       changes.labels = labels.split('\n').map((label) => label.trim()).filter(Boolean)
@@ -132,7 +141,7 @@ function IssueForm({ projectId, issue, listPath }: { projectId: string; issue?: 
           {issue && <p className="work-heading-description">{issue.title}</p>}
         </div>
       </div>
-      <form className="work-form work-editor-form" onSubmit={submit}>
+      <form className="work-form work-editor-form" onSubmit={submit} noValidate>
         {projectKey && (
           <div className="work-editor-project">
             <ProjectMark projectKey={projectKey} />
@@ -144,22 +153,45 @@ function IssueForm({ projectId, issue, listPath }: { projectId: string; issue?: 
             <h2 id="issue-summary-heading">Summary</h2>
             <div className="work-editor-stack">
               <label>Title
-                <input name="title" required defaultValue={initial.title} placeholder="What needs to be done?"
+                <input name="title" required={Boolean(!issue || initial.title.trim())} defaultValue={initial.title} placeholder="What needs to be done?"
                   aria-invalid={titleError} aria-describedby={titleError ? 'issue-title-error' : undefined} />
               </label>
               {titleError && <p role="alert" id="issue-title-error" className="work-error">{validation.message}</p>}
               <label>Description
-                <textarea name="description" rows={5} defaultValue={initial.description} placeholder="Add context for this issue" />
+                <textarea name="description" rows={5} required={Boolean(!issue || initial.description.trim())}
+                  defaultValue={initial.description} placeholder="Add context for this issue"
+                  aria-invalid={validation?.field === 'description'}
+                  aria-describedby={validation?.field === 'description' ? 'issue-description-error' : undefined} />
               </label>
+              {validation?.field === 'description' && <p role="alert" id="issue-description-error" className="work-error">{validation.message}</p>}
             </div>
           </section>
           <section aria-labelledby="issue-fields-heading">
             <h2 id="issue-fields-heading">Issue details</h2>
             <div className="work-form-grid">
-              <label>Type<select name="type" defaultValue={initial.type}>{options(issueTypes)}</select></label>
+              <div>
+                <label>Type
+                  <select name="type" required defaultValue={initial.type} aria-invalid={validation?.field === 'type'}
+                    aria-describedby={validation?.field === 'type' ? 'issue-type-error' : undefined}>
+                    <option value="" disabled>Select type</option>
+                    {options(issueTypes)}
+                  </select>
+                </label>
+                  {validation?.field === 'type' && <p role="alert" id="issue-type-error" className="work-error">{validation.message}</p>}
+              </div>
               {issue && <label>Status<select name="status" defaultValue={initial.status}>{options(issueStatuses)}</select></label>}
-              <label>Priority<select name="priority" defaultValue={initial.priority}>{options(issuePriorities)}</select></label>
-              <label>Assignee user ID<input name="assignee_id" defaultValue={initial.assignee_id} /></label>
+              <div>
+                <label>Priority
+                  <select name="priority" required defaultValue={initial.priority} aria-invalid={validation?.field === 'priority'}
+                    aria-describedby={validation?.field === 'priority' ? 'issue-priority-error' : undefined}>
+                    <option value="" disabled>Select priority</option>
+                    {initial.priority === 'none' && <option value="none">None (existing)</option>}
+                    {options(issueAssignmentPriorities)}
+                  </select>
+                </label>
+                  {validation?.field === 'priority' && <p role="alert" id="issue-priority-error" className="work-error">{validation.message}</p>}
+              </div>
+              <IssueAssignee projectId={projectId} value={assignee} onChange={setAssignee} />
               {!issue && <label>Parent issue ID<input name="parent_id" /></label>}
               <label>Story points<input name="story_points" type="number" min="0" max="9999.9" step="any" defaultValue={initial.story_points} /></label>
               <label>Start date
@@ -200,9 +232,9 @@ export function CreateIssuePage() {
 export function EditIssuePage() {
   const { issueId = '' } = useParams()
   const { state } = useLocation()
-  const { data: issue, isPending, error, refetch } = useQuery(issueDetailQuery(issueId))
-  if (isPending) return <p className="work-panel work-state" role="status">Loading issue…</p>
-  if (!issue) return (
+  const { data: issue, isFetchedAfterMount, error, refetch } = useQuery(issueDetailQuery(issueId))
+  if (!isFetchedAfterMount && !error) return <p className="work-panel work-state" role="status">Loading issue…</p>
+  if (!issue || error) return (
     <>
       <Link to={state?.listPath ?? '/issues'}>Back to issues</Link>
       <WorkError error={error} fallback="Unable to load the issue." retry={() => void refetch()} />

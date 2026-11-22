@@ -23,17 +23,19 @@ export function getIssueActivity(
   issueId: string,
   cursor?: string,
   filter: ActivityFilter = 'all',
+  signal?: AbortSignal,
 ): Promise<ActivityPage> {
-  const params = new URLSearchParams({ order: 'asc', limit: '20' })
+  const params = new URLSearchParams({ order: 'desc', limit: '20' })
   if (filter !== 'all') params.set('filter', filter)
   if (cursor) params.set('cursor', cursor)
   return apiFetch<ActivityPage>(
     `/api/issues/${issueId}/activity?${params.toString()}`,
+    { signal },
   )
 }
 
-export function getIssueParticipants(issueId: string): Promise<{ participants: string[] }> {
-  return apiFetch<{ participants: string[] }>(`/api/issues/${issueId}/participants`)
+export function getIssueParticipants(issueId: string, signal?: AbortSignal): Promise<{ participants: string[] }> {
+  return apiFetch<{ participants: string[] }>(`/api/issues/${issueId}/participants`, { signal })
 }
 
 export function createIssueComment(

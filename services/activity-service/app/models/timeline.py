@@ -9,6 +9,12 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.models.base import Base
 
 
+class DeletedIssue(Base):
+    __tablename__ = "deleted_issues"
+
+    issue_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True)
+
+
 class TimelineEntry(Base):
     __tablename__ = "timeline_entries"
 

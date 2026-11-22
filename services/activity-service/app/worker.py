@@ -28,6 +28,8 @@ def stop_worker(*_args):
 def process_message(ch, method, properties, body):
     try:
         event = EventEnvelope.model_validate_json(body)
+        if event.type in {"issue.created", "issue.updated", "issue.deleted"} and event.version != 1:
+            raise ValueError(f"Unsupported {event.type} version: {event.version}")
     except (ValidationError, ValueError) as exc:
         logger.warning("Rejecting invalid event envelope: %s", exc)
         ch.basic_reject(

@@ -17,12 +17,12 @@ def test_validate_issue_success(monkeypatch):
     monkeypatch.setenv("ISSUE_INTERNAL_URL", ISSUE_URL)
     response = Mock()
     response.status_code = 200
-    response.json.return_value = {"id": str(ISSUE_ID)}
+    response.json.return_value = {"id": str(ISSUE_ID), "key": "TEST-1"}
 
     get = Mock(return_value=response)
     monkeypatch.setattr(httpx, "get", get)
 
-    validate_issue(ISSUE_ID, "Bearer test-token")
+    assert validate_issue(ISSUE_ID, "Bearer test-token") == "TEST-1"
 
     get.assert_called_once_with(
         f"{ISSUE_URL}/internal/issues/{ISSUE_ID}",
@@ -75,6 +75,8 @@ def test_validate_issue_timeout(monkeypatch):
     "response_body",
     [
         {"id": str(UUID("87654321-4321-8765-4321-876543218765"))},
+        {"id": str(ISSUE_ID)},
+        {"id": str(ISSUE_ID), "key": " "},
         {},
         [],
     ],

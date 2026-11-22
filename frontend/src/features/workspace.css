@@ -749,6 +749,16 @@ body {
   outline: 2px solid rgb(105 115 232 / 18%);
 }
 
+.timeline-inline-editor {
+  margin: 0.75rem 0 0;
+}
+
+.timeline-inline-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
 .timeline-form-footer > div {
   display: flex;
   align-items: center;
@@ -813,6 +823,13 @@ body {
   border-color: #dcdfff;
   background: #f0f1ff;
   color: #5965d8;
+}
+
+.timeline-entry-marker img {
+  width: 25px;
+  height: 25px;
+  border-radius: 50%;
+  object-fit: cover;
 }
 
 .timeline-entry-content {

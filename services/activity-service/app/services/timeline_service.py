@@ -1,11 +1,19 @@
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import delete
+from sqlalchemy import delete, func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
-from app.models import TimelineEntry
+from app.models import DeletedIssue, TimelineEntry
+
+# The pre-95e7aea producer used the authenticated caller as reporter and
+# emitted this exact field set. Current events always carry an explicit actor.
+LEGACY_CREATED_FIELDS = frozenset({
+    "issue_id", "project_id", "key", "number", "type", "title", "description",
+    "status", "priority", "reporter_id", "assignee_id", "parent_id", "labels",
+    "story_points", "start_date", "due_date", "rank",
+})
 
 FIELD_ENTRY_TYPES = {
     "status": "status_changed",
@@ -40,7 +48,8 @@ def handle_issue_created(
     payload: dict[str, Any],
 ) -> None:
     issue_id = _as_uuid(payload["issue_id"])
-    actor_id = _as_uuid(payload["actor_id"])
+    actor_field = "reporter_id" if payload.keys() == LEGACY_CREATED_FIELDS else "actor_id"
+    actor_id = _as_uuid(payload[actor_field])
 
     values = {
         "issue_id": issue_id,
@@ -157,11 +166,14 @@ def handle_issue_updated(
 
 def handle_issue_deleted(
     session: Session,
-    payload: dict[str, Any],
+    issue_id: UUID,
 ) -> None:
     session.execute(
+        insert(DeletedIssue).values(issue_id=issue_id).on_conflict_do_nothing()
+    )
+    session.execute(
         delete(TimelineEntry).where(
-            TimelineEntry.issue_id == _as_uuid(payload["issue_id"])
+            TimelineEntry.issue_id == issue_id
         )
     )
 
@@ -173,13 +185,25 @@ def process_issue_event(
     occurred_at: Any,
     payload: dict[str, Any],
 ) -> bool:
+    if event_type not in {"issue.created", "issue.updated", "issue.deleted"}:
+        return False
+
+    issue_id = _as_uuid(payload["issue_id"])
+    # All worker mutations for this issue share a transaction-scoped lock.
+    # At READ COMMITTED the next statement sees any deletion that held it.
+    lock_key = int.from_bytes(issue_id.bytes[:8], byteorder="big", signed=True)
+    session.execute(select(func.pg_advisory_xact_lock(lock_key)))
+
+    if event_type == "issue.deleted":
+        handle_issue_deleted(session, issue_id)
+        return True
+
+    if session.scalar(select(DeletedIssue.issue_id).where(DeletedIssue.issue_id == issue_id)):
+        return True
+
     if event_type == "issue.created":
         handle_issue_created(session, event_id, occurred_at, payload)
-    elif event_type == "issue.updated":
-        handle_issue_updated(session, event_id, occurred_at, payload)
-    elif event_type == "issue.deleted":
-        handle_issue_deleted(session, payload)
     else:
-        return False
+        handle_issue_updated(session, event_id, occurred_at, payload)
 
     return True

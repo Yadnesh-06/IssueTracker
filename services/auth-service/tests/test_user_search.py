@@ -348,7 +348,7 @@ def test_batch_lookup_returns_active_usernames(
     db_session,
 ):
     user1 = create_user(db_session)
-    user2 = create_user(db_session)
+    user2 = create_user(db_session, display_name="Ada Lovelace")
 
     authenticate_client(client, user1)
 
@@ -379,6 +379,7 @@ def test_batch_lookup_returns_active_usernames(
 
     assert data["users"][0]["username"] == user1.username
     assert data["users"][1]["username"] == user2.username
+    assert data["users"][1]["display_name"] == "Ada Lovelace"
 
 
 @pytest.mark.parametrize(
@@ -421,7 +422,7 @@ def test_batch_lookup_masks_inactive_users(
 
     assert active_result["id"] == str(active_user.id)
     assert active_result["username"] == active_user.username
-    assert "display_name" not in active_result
+    assert active_result["display_name"] == active_user.display_name
 
     assert inactive_result["id"] == str(inactive_user.id)
     assert inactive_result["display_name"] == "Deleted/Disabled user"

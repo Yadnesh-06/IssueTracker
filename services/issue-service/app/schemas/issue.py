@@ -1,8 +1,10 @@
 from datetime import date, datetime
 from decimal import Decimal
+from typing import Annotated, Literal
 from uuid import UUID
 
 from pydantic import (
+    AfterValidator,
     BaseModel,
     ConfigDict,
     Field,
@@ -13,14 +15,26 @@ from pydantic import (
 from app.models import IssueLinkType, IssuePriority, IssueStatus, IssueType
 
 
+def require_issue_text(value: str) -> str:
+    if not value.strip():
+        raise ValueError("Must contain non-whitespace text")
+    return value
+
+
+IssueText = Annotated[str, AfterValidator(require_issue_text)]
+AssignablePriority = Literal[
+    IssuePriority.LOW, IssuePriority.MEDIUM, IssuePriority.HIGH
+]
+
+
 class IssueCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     project_id: UUID
     type: IssueType
-    title: str = Field(min_length=1, max_length=200)
-    description: str | None = None
-    priority: IssuePriority = IssuePriority.NONE
+    title: IssueText = Field(min_length=1, max_length=200)
+    description: IssueText
+    priority: AssignablePriority
     assignee_id: UUID | None = None
     parent_id: UUID | None = None
     sprint_id: UUID | None = None
@@ -52,10 +66,10 @@ class IssuePatch(BaseModel):
     parent_id: UUID | None = Field(default=None, exclude=True)
     sprint_id: UUID | None = None
     type: IssueType | None = None
-    title: str | None = Field(default=None, min_length=1, max_length=200)
-    description: str | None = None
+    title: IssueText | None = Field(default=None, min_length=1, max_length=200)
+    description: IssueText | None = None
     status: IssueStatus | None = None
-    priority: IssuePriority | None = None
+    priority: AssignablePriority | None = None
     assignee_id: UUID | None = None
     labels: list[str] | None = None
     story_points: Decimal | None = Field(
@@ -72,7 +86,14 @@ class IssuePatch(BaseModel):
         if isinstance(value, dict):
             invalid_fields = [
                 field
-                for field in ("type", "title", "status", "priority", "labels")
+                for field in (
+                    "type",
+                    "title",
+                    "description",
+                    "status",
+                    "priority",
+                    "labels",
+                )
                 if field in value and value[field] is None
             ]
             if invalid_fields:
@@ -99,10 +120,10 @@ class IssuePatch(BaseModel):
 
 class IssueReplace(IssuePatch):
     type: IssueType
-    title: str = Field(min_length=1, max_length=200)
-    description: str | None
+    title: IssueText = Field(min_length=1, max_length=200)
+    description: IssueText
     status: IssueStatus
-    priority: IssuePriority
+    priority: AssignablePriority
     assignee_id: UUID | None
     labels: list[str]
     story_points: Decimal | None = Field(ge=0, le=Decimal("9999.9"))

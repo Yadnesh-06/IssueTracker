@@ -1,6 +1,7 @@
 import { createBrowserRouter, Link, Navigate, useSearchParams, type RouteObject } from 'react-router-dom'
 
 import { WorkLayout } from './components/WorkLayout'
+import { MembersPage } from './features/projects/MembersPage'
 import { ProjectsPage } from './features/projects/ProjectsPage'
 import { IssueListPage } from './features/issues/IssueListPage'
 import { BacklogPage } from './features/backlog/BacklogPage'
@@ -51,6 +52,7 @@ export const routes: RouteObject[] = [
     children: [
       { path: '/projects/:projectId/backlog', element: <BacklogPage /> },
       { path: '/projects/:projectId/board', element: <BoardPage /> },
+      { path: '/projects/:projectId/members', element: <MembersPage /> },
       {
         element: <WorkLayout />,
         children: [

@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.database import get_db
 from app.schemas.watcher_schema import WatchersResponse
+from app.services.issue_access import require_watcher_access
 from app.services.watcher_service import (
     is_user_watching,
     list_issue_watchers,
@@ -14,7 +15,11 @@ from app.services.watcher_service import (
     watch_issue,
 )
 
-router = APIRouter(prefix="/api/issues", tags=["Watchers"])
+router = APIRouter(
+    prefix="/api/issues",
+    tags=["Watchers"],
+    dependencies=[Depends(require_watcher_access)],
+)
 
 
 @router.get("/{issue_id}/watchers", response_model=WatchersResponse)

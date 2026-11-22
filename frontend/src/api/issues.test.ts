@@ -1,11 +1,26 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { apiFetch } from './client'
-import { updateIssueDates, updateIssueStoryPoints } from './issues'
+import { createIssueLink, deleteIssue, updateIssueDates, updateIssueStoryPoints } from './issues'
 
 vi.mock('./client', () => ({
   apiFetch: vi.fn(),
 }))
+
+it('creates a related issue link using the supported relationship type', async () => {
+  vi.mocked(apiFetch).mockResolvedValueOnce({ id: 'issue/1' })
+  await createIssueLink('issue/1', 'issue-2')
+  expect(apiFetch).toHaveBeenCalledWith('/api/issues/issue%2F1/links', {
+    method: 'POST',
+    body: JSON.stringify({ linked_issue_id: 'issue-2', link_type: 'relates_to' }),
+  })
+})
+
+it('deletes an issue using an encoded identifier', async () => {
+  vi.mocked(apiFetch).mockResolvedValueOnce(undefined)
+  await deleteIssue('issue/1')
+  expect(apiFetch).toHaveBeenCalledWith('/api/issues/issue%2F1', { method: 'DELETE' })
+})
 
 describe('updateIssueStoryPoints', () => {
   beforeEach(() => {

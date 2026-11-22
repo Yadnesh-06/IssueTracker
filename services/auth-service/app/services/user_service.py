@@ -515,6 +515,7 @@ def get_users_by_ids(
                 UserBatchResult(
                     id=user.id,
                     username=user.username,
+                    display_name=user.display_name,
                 )
             )
         else:

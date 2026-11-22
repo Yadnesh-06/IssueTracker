@@ -9,6 +9,7 @@ from app.models import (
     OutboxEvent,
     Project,
 )
+from app.models.project_member import ProjectMember
 from common.auth import CurrentUser, get_current_user
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
@@ -24,10 +25,12 @@ def authenticate_client(client: TestClient):
     return user
 
 
-def create_project(db_session):
+def create_project(db_session, user_id):
     key = "P" + "".join(chr(ord("A") + int(char, 16)) for char in uuid4().hex[:6])
     project = Project(key=key, name="Rank test project", issue_counter=0)
     db_session.add(project)
+    db_session.flush()
+    db_session.add(ProjectMember(project_id=project.id, user_id=user_id, role="admin"))
     db_session.flush()
     return project
 
@@ -46,11 +49,9 @@ def create_issue(project, user_id, number, rank):
     )
 
 
-def test_rank_endpoint_moves_issue_between_neighbors_without_event(
-    client, db_session
-):
+def test_rank_endpoint_moves_issue_between_neighbors_without_event(client, db_session):
     user = authenticate_client(client)
-    project = create_project(db_session)
+    project = create_project(db_session, user.id)
     above, moved, below = [
         create_issue(project, user.id, number, rank)
         for number, rank in [(1, "A"), (2, "z"), (3, "E")]
@@ -78,7 +79,7 @@ def test_rank_endpoint_moves_issue_between_neighbors_without_event(
 
 def test_rank_endpoint_rebalances_when_no_midpoint_exists(client, db_session):
     user = authenticate_client(client)
-    project = create_project(db_session)
+    project = create_project(db_session, user.id)
     above, below, moved = [
         create_issue(project, user.id, number, rank)
         for number, rank in [(1, "A"), (2, "A0"), (3, "z")]
@@ -106,7 +107,7 @@ def test_rank_endpoint_rebalances_when_no_midpoint_exists(client, db_session):
 
 def test_rank_endpoint_rejects_nonadjacent_neighbors(client, db_session):
     user = authenticate_client(client)
-    project = create_project(db_session)
+    project = create_project(db_session, user.id)
     above, middle, below, moved = [
         create_issue(project, user.id, number, rank)
         for number, rank in [(1, "A"), (2, "C"), (3, "E"), (4, "z")]
@@ -126,8 +127,8 @@ def test_rank_endpoint_rejects_nonadjacent_neighbors(client, db_session):
 
 def test_rank_endpoint_rejects_neighbor_from_another_project(client, db_session):
     user = authenticate_client(client)
-    project = create_project(db_session)
-    other_project = create_project(db_session)
+    project = create_project(db_session, user.id)
+    other_project = create_project(db_session, user.id)
     issue = create_issue(project, user.id, 1, "A")
     foreign_issue = create_issue(other_project, user.id, 1, "B")
     db_session.add_all([issue, foreign_issue])

@@ -29,6 +29,7 @@ def authenticated_client():
 
     try:
         with TestClient(app) as test_client:
+            test_client.headers["Authorization"] = "Bearer test-token"
             yield test_client, user_id, session
     finally:
         app.dependency_overrides.clear()
@@ -62,7 +63,8 @@ def test_list_notifications_scoped_to_authenticated_user(
     issue_id = uuid4()
     actor_id = uuid4()
 
-    def fake_list(db, user_id: object, limit: int):
+    def fake_list(db, user_id: object, limit: int, authorization: str):
+        assert authorization == "Bearer test-token"
         assert db is session
         assert user_id == authenticated_client[1]
         assert limit == 50
@@ -104,7 +106,8 @@ def test_unread_count_scoped_to_authenticated_user(
 ):
     client, _, session = authenticated_client
 
-    def fake_count(db, user_id):
+    def fake_count(db, user_id, authorization):
+        assert authorization == "Bearer test-token"
         assert db is session
         assert user_id == authenticated_client[1]
         return 2
@@ -132,7 +135,8 @@ def test_mark_read_uses_authenticated_user(
 
     called = []
 
-    def fake_mark(db, notification_id, user_id):
+    def fake_mark(db, notification_id, user_id, authorization):
+        assert authorization == "Bearer test-token"
         assert db is session
         assert notification_id == target_notification_id
         assert user_id == authenticated_client[1]

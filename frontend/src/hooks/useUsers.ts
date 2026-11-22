@@ -1,15 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { apiFetch } from '../api/client'
-
-export interface UserSearchResult {
-  id: string
-  username: string
-  display_name: string | null
-}
-
-interface UserSearchResponse {
-  users: UserSearchResult[]
-}
+import { searchUsers } from '../api/users'
 
 export function useUsers(query: string, limit = 10) {
   const searchTerm = query.trim()
@@ -21,18 +11,7 @@ export function useUsers(query: string, limit = 10) {
 
   return useQuery({
     queryKey: ['users', 'search', searchTerm, limit],
-    queryFn: async () => {
-      const params = new URLSearchParams({
-        q: searchTerm,
-        limit: String(limit),
-      })
-
-      const response = await apiFetch<UserSearchResponse>(
-        `/api/users/search?${params.toString()}`,
-      )
-
-      return response.users
-    },
+    queryFn: ({ signal }) => searchUsers(searchTerm, signal, limit),
     enabled: isValidSearch && isValidLimit,
     staleTime: 30_000,
     retry: false,

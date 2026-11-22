@@ -105,11 +105,12 @@ def test_upload_profile_picture(client, db_session, monkeypatch):
         f"profile-pictures/{user.id}/"
     )
 
-    event = db_session.scalar(
+    event = db_session.execute(
         select(OutboxEvent).where(
-            OutboxEvent.type == "user.updated"
+            OutboxEvent.type == "user.updated",
+            OutboxEvent.payload["payload"]["user_id"].as_string() == str(user.id),
         )
-    )
+    ).scalar_one()
 
     assert event is not None
     assert (
@@ -335,11 +336,12 @@ def test_delete_profile_picture(client, db_session, monkeypatch):
     assert updated_user.profile_picture_key is None
     assert deleted_keys == [old_key]
 
-    event = db_session.scalar(
+    event = db_session.execute(
         select(OutboxEvent).where(
-            OutboxEvent.type == "user.updated"
+            OutboxEvent.type == "user.updated",
+            OutboxEvent.payload["payload"]["user_id"].as_string() == str(user.id),
         )
-    )
+    ).scalar_one()
 
     assert event is not None
     assert event.payload["payload"]["profile_picture_key"] is None

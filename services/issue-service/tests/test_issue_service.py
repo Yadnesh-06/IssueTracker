@@ -56,6 +56,8 @@ def setup_issue_creation():
         project_id=project_id,
         type=IssueType.TASK,
         title="Test issue",
+        description="Details",
+        priority="low",
     )
 
     return db, data, reporter_id, project_id
@@ -78,7 +80,7 @@ def test_create_issue_success(setup_issue_creation):
         patch(
             "app.services.issue_service.add_outbox_event"
         ) as add_event,
-        patch("app.services.issue_service.validate_assignee"),
+        patch("app.services.issue_service.validate_active_user"),
         patch.object(db, "commit") as commit,
     ):
         issue = create_issue(
@@ -165,7 +167,7 @@ def test_create_issue_with_invalid_assignee(
 
     with (
         patch(
-            "app.services.issue_service.validate_assignee",
+            "app.services.issue_service.validate_active_user",
             return_value=False,
         ),
         pytest.raises(InvalidAssigneeError),
@@ -180,7 +182,7 @@ def test_create_issue_rolls_back_when_auth_unavailable(
 
     with (
         patch(
-            "app.services.issue_service.validate_assignee",
+            "app.services.issue_service.validate_active_user",
             side_effect=AuthServiceUnavailableError(),
         ),
         patch.object(db, "rollback") as rollback,
@@ -326,7 +328,7 @@ def test_update_issue_persists_changes_and_writes_event(db_session):
     assignee_id = uuid4()
 
     with patch(
-        "app.services.issue_service.validate_assignee",
+        "app.services.issue_service.validate_active_user",
         return_value=True,
     ):
         updated = update_issue(
@@ -488,7 +490,7 @@ def test_update_issue_rejects_invalid_assignee_without_persisting(
 
     with (
         patch(
-            "app.services.issue_service.validate_assignee",
+            "app.services.issue_service.validate_active_user",
             return_value=False,
         ),
         pytest.raises(InvalidAssigneeError),

@@ -1,6 +1,7 @@
 from uuid import UUID, uuid4
 
 from app.models import Issue, IssueStatus, OutboxEvent, Project
+from app.models.project_member import ProjectMember
 from common.auth import CurrentUser, get_current_user
 
 
@@ -16,10 +17,12 @@ def authenticate_client(client):
     return user
 
 
-def _project(db_session):
+def _project(db_session, user_id):
     suffix = "".join(chr(ord("A") + int(char, 16)) for char in uuid4().hex[:6])
     project = Project(key=f"S{suffix}", name="Sprint project", issue_counter=0)
     db_session.add(project)
+    db_session.flush()
+    db_session.add(ProjectMember(project_id=project.id, user_id=user_id, role="admin"))
     db_session.flush()
     return project
 
@@ -34,7 +37,7 @@ def _sprint(client, project_id, name="Sprint 1"):
 
 def test_sprint_lifecycle_enforces_one_active_and_completion_rules(client, db_session):
     user = authenticate_client(client)
-    project = _project(db_session)
+    project = _project(db_session, user.id)
     first = _sprint(client, project.id)
     second = _sprint(client, project.id, "Sprint 2")
     assert first.status_code == second.status_code == 201
@@ -115,8 +118,8 @@ def test_sprint_lifecycle_enforces_one_active_and_completion_rules(client, db_se
 
 
 def test_sprint_assignment_and_filters(client, db_session):
-    authenticate_client(client)
-    project = _project(db_session)
+    user = authenticate_client(client)
+    project = _project(db_session, user.id)
     response = _sprint(client, project.id)
     sprint_id = response.json()["id"]
     assert response.status_code == 201
@@ -178,9 +181,9 @@ def test_active_filter_requires_project(client):
 
 
 def test_completed_and_cross_project_sprints_cannot_be_assigned(client, db_session):
-    authenticate_client(client)
-    project = _project(db_session)
-    other_project = _project(db_session)
+    user = authenticate_client(client)
+    project = _project(db_session, user.id)
+    other_project = _project(db_session, user.id)
     issue = Issue(
         project_id=project.id,
         number=1,

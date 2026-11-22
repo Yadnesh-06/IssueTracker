@@ -7,10 +7,13 @@ export const issueStatuses = {
   in_review: 'In Review',
   done: 'Done',
 } as const
-export const issuePriorities = { none: 'None', low: 'Low', medium: 'Medium', high: 'High' } as const
+export const issueAssignmentPriorities = { low: 'Low', medium: 'Medium', high: 'High' } as const
+export const issuePriorities = { none: 'None', ...issueAssignmentPriorities } as const
 
 export type IssueStatus = keyof typeof issueStatuses
 export type IssuePriority = keyof typeof issuePriorities
+export type IssueAssignmentPriority = keyof typeof issueAssignmentPriorities
+
 export type IssueType = keyof typeof issueTypes
 
 export interface IssueFields {
@@ -25,10 +28,15 @@ export interface IssueFields {
   due_date: string | null
 }
 
-export type IssueCreate = Pick<IssueFields, 'type' | 'title'> &
-  Partial<IssueFields> & { project_id: string; parent_id?: string | null }
+type EditableIssueFields = Omit<IssueFields, 'description' | 'priority'> & {
+  description: string
+  priority: IssueAssignmentPriority
+}
 
-export type IssuePatch = Partial<IssueFields & { status: keyof typeof issueStatuses }>
+export type IssueCreate = Pick<EditableIssueFields, 'type' | 'title' | 'description' | 'priority'> &
+  Partial<EditableIssueFields> & { project_id: string; parent_id?: string | null }
+
+export type IssuePatch = Partial<EditableIssueFields & { status: keyof typeof issueStatuses }>
 
 export interface IssueResponse extends IssueFields {
   id: string
@@ -96,6 +104,10 @@ export function createIssue(data: IssueCreate) {
 
 export function getIssue(id: string, signal?: AbortSignal) {
   return apiFetch<IssueDetail>(`/api/issues/${encodeURIComponent(id)}`, { signal })
+}
+
+export function deleteIssue(id: string) {
+  return apiFetch<void>(`/api/issues/${encodeURIComponent(id)}`, { method: 'DELETE' })
 }
 
 export function updateIssue(id: string, data: IssuePatch, signal?: AbortSignal) {
@@ -175,19 +187,18 @@ export interface IssueLink {
   linked_issue_id: string
   linked_issue_key: string
   linked_issue_title: string
-  link_type: string
+  link_type: 'relates_to'
 }
 
 export function createIssueLink(
   issueId: string,
   linkedIssueId: string,
-  linkType: 'blocks' | 'relates_to' | 'duplicates',
 ): Promise<IssueDetail> {
   return apiFetch<IssueDetail>(`/api/issues/${encodeURIComponent(issueId)}/links`, {
     method: 'POST',
     body: JSON.stringify({
       linked_issue_id: linkedIssueId,
-      link_type: linkType,
+      link_type: 'relates_to',
     }),
   })
 }

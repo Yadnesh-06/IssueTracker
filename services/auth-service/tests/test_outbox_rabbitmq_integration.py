@@ -6,11 +6,10 @@ from unittest.mock import patch
 
 import pika
 import pytest
-from app.core.config import get_settings
+from app.database import engine
 from app.models.outbox import OutboxEvent
 from app.worker import publish_pending_event
-from sqlalchemy import create_engine, delete, select, text
-from sqlalchemy.engine import make_url
+from sqlalchemy import delete, select, text
 from sqlalchemy.orm import Session, sessionmaker
 
 
@@ -30,17 +29,8 @@ def integration_resources():
     ):
         pytest.fail("Integration test requires isolated RabbitMQ")
 
-    database_url = make_url(
-        get_settings().DATABASE_URL
-    ).set(database="auth_test_db")
-
-    engine = create_engine(
-        database_url,
-        pool_pre_ping=True,
-    )
 
     connection = None
-
     try:
         with engine.connect() as db_connection:
             database_name = db_connection.scalar(
@@ -78,7 +68,6 @@ def integration_resources():
         if connection is not None and connection.is_open:
             connection.close()
 
-        engine.dispose()
 
 
 @pytest.mark.parametrize(

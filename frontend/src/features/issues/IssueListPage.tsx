@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Link, useOutletContext, useSearchParams } from 'react-router-dom'
 import { type SubmitEvent } from 'react'
 import { issuePriorities, issueStatuses, issueTypes, listIssues } from '../../api/issues'
+import { ApiError } from '../../api/ApiError'
 import type { Project } from '../../api/projects'
 import { ProjectMark } from '../../components/ProjectMark'
 import { IssuePriorityBadge, IssueStatusBadge, IssueTypeBadge } from './IssueBadges'
@@ -62,6 +63,13 @@ export function IssueListPage() {
     setParams(next)
   }
 
+  if (project && error instanceof ApiError && error.status === 404) return (
+    <>
+      <WorkError error={error} fallback="Unable to load project issues." />
+      <Link to="/projects">Back to projects</Link>
+    </>
+  )
+
   return (
     <>
       <nav className="work-breadcrumb" aria-label="Breadcrumb">
@@ -81,6 +89,7 @@ export function IssueListPage() {
           <div className="work-actions">
             <Link className="work-secondary" to={`/backlog?project=${encodeURIComponent(project)}`}>Backlog</Link>
             <Link className="work-secondary" to={`/board?project=${encodeURIComponent(project)}`}>Sprint board</Link>
+            <Link className="work-secondary" to={`/projects/${encodeURIComponent(project)}/members`}>Members</Link>
             <Link className="work-secondary" to="/issues">View all issues</Link>
             <Link className="work-primary" to={`/projects/${encodeURIComponent(project)}/issues/new`} state={{ listPath }}>
               <span aria-hidden="true">＋</span> Create issue
