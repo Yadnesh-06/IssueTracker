@@ -749,6 +749,16 @@ body {
   outline: 2px solid rgb(105 115 232 / 18%);
 }
 
+.timeline-inline-editor {
+  margin: 0.75rem 0 0;
+}
+
+.timeline-inline-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
 .timeline-form-footer > div {
   display: flex;
   align-items: center;

@@ -1,5 +1,5 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useRef, useState, type FormEvent } from 'react'
+import { useId, useRef, useState, type FormEvent } from 'react'
 
 import {
   createIssueWorklog,
@@ -46,21 +46,131 @@ function identityLabel(identity?: UserSummary): string {
   return identity?.display_name?.trim() || identity?.username?.trim() || 'Unavailable user'
 }
 
+function CommentInput({ label, body, onChange, disabled, autoFocus }: {
+  label: string
+  body: string
+  onChange: (body: string) => void
+  disabled?: boolean
+  autoFocus?: boolean
+}) {
+  const id = useId()
+  const [mentionSearch, setMentionSearch] = useState<{ query: string; start: number; end: number } | null>(null)
+  const commentInput = useRef<HTMLTextAreaElement>(null)
+  const mentionQuery = useUsers(body && !disabled ? mentionSearch?.query ?? '' : '')
+
+  function updateCommentBody(value: string, cursor: number) {
+    onChange(value)
+    const match = /(?:^|\s)@([\w.-]{2,64})$/.exec(value.slice(0, cursor))
+    if (!match) {
+      setMentionSearch(null)
+      return
+    }
+    const start = cursor - match[1].length - 1
+    setMentionSearch({ query: match[1], start, end: cursor })
+  }
+
+  function insertMention(candidate: { id: string }) {
+    if (!mentionSearch) return
+    const token = `@[${candidate.id}]`
+    const nextBody = body.slice(0, mentionSearch.start) + token + body.slice(mentionSearch.end)
+    const nextCursor = mentionSearch.start + token.length
+    onChange(nextBody)
+    setMentionSearch(null)
+    requestAnimationFrame(() => commentInput.current?.setSelectionRange(nextCursor, nextCursor))
+  }
+
+  return (
+    <>
+      <label htmlFor={id}>{label}</label>
+      <textarea
+        id={id}
+        ref={commentInput}
+        value={body}
+        disabled={disabled}
+        autoFocus={autoFocus}
+        maxLength={10_000}
+        rows={4}
+        onChange={(event) => updateCommentBody(event.target.value, event.currentTarget.selectionStart)}
+        placeholder="Write a comment. Markdown is supported."
+        required
+      />
+      {body && !disabled && mentionSearch && mentionQuery.data && mentionQuery.data.length > 0 && (
+        <div className="mention-suggestions" role="listbox" aria-label="Mention users">
+          {mentionQuery.data.map((candidate) => (
+            <button
+              type="button"
+              role="option"
+              aria-selected="false"
+              key={candidate.id}
+              onClick={() => insertMention(candidate)}
+            >
+              <strong>{candidate.display_name || candidate.username}</strong>
+              <span>@{candidate.username}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </>
+  )
+}
+
+function InlineCommentEditor({ entry, onClose, onSaved }: {
+  entry: ActivityEntry
+  onClose: () => void
+  onSaved: () => Promise<unknown>
+}) {
+  const [draft, setDraft] = useState(entry.body ?? '')
+  const submitting = useRef(false)
+  const save = useMutation({
+    mutationFn: (body: string) => updateIssueComment(entry.id, body),
+    onSuccess: async () => {
+      await onSaved()
+      onClose()
+    },
+    onSettled: () => { submitting.current = false },
+  })
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!draft.trim() || submitting.current) return
+    submitting.current = true
+    save.mutate(draft)
+  }
+
+  return (
+    <form className="timeline-comment-form timeline-inline-editor" onSubmit={submit}>
+      <CommentInput label="Edit comment" body={draft} onChange={setDraft} disabled={save.isPending} autoFocus />
+      {save.isError && (
+        <p className="workspace-inline-error" role="alert">Your comment could not be saved. Please try again.</p>
+      )}
+      <div className="timeline-inline-actions">
+        <button className="timeline-submit-button" type="submit" disabled={!draft.trim() || save.isPending}>
+          {save.isPending ? 'Saving…' : 'Save Changes'}
+        </button>
+        <button className="workspace-quiet-button" type="button" onClick={onClose} disabled={save.isPending}>
+          Cancel
+        </button>
+      </div>
+    </form>
+  )
+}
+
 function ActivityItem({
   entry,
   identity,
   avatarUrl,
   currentUserId,
-  onEdit,
+  onSaved,
   onDelete,
 }: {
   entry: ActivityEntry
   identity?: UserSummary
   avatarUrl?: string | null
   currentUserId?: string
-  onEdit: (entry: ActivityEntry) => void
+  onSaved: () => Promise<unknown>
   onDelete: (entry: ActivityEntry) => void
 }) {
+  const [editing, setEditing] = useState(false)
   const [failedAvatarUrl, setFailedAvatarUrl] = useState<string>()
   const authorName = identityLabel(identity)
   const initials = identity?.username && authorName
@@ -70,6 +180,7 @@ function ActivityItem({
     .join('')
   const isComment = entry.type === 'comment'
   const isOwner = isComment && entry.actor_id === currentUserId
+  const showEditor = isOwner && editing
   const timestamp = entry.type === 'worklog' && typeof entry.data.started_at === 'string'
     ? entry.data.started_at
     : entry.created_at
@@ -90,11 +201,13 @@ function ActivityItem({
           </p>
           <time dateTime={timestamp}>{date.toLocaleString()}</time>
         </div>
-        {(isComment || entry.type === 'worklog') && entry.body && <MarkdownContent source={entry.body} />}
+        {showEditor
+          ? <InlineCommentEditor entry={entry} onClose={() => setEditing(false)} onSaved={onSaved} />
+          : (isComment || entry.type === 'worklog') && entry.body && <MarkdownContent source={entry.body} />}
         {isComment && entry.edited_at && <span className="timeline-edited">Edited</span>}
-        {isOwner && (
+        {isOwner && !showEditor && (
           <div className="timeline-entry-actions">
-            <button type="button" onClick={() => onEdit(entry)}>Edit</button>
+            <button type="button" onClick={() => setEditing(true)}>Edit</button>
             <button type="button" onClick={() => onDelete(entry)}>Delete</button>
           </div>
         )}
@@ -141,17 +254,13 @@ export function ActivityTimeline({ issueId }: { issueId: string }) {
     identities.set(user.id, user)
   }
   const [body, setBody] = useState('')
-  const [editingComment, setEditingComment] = useState<string | null>(null)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
-  const [mentionSearch, setMentionSearch] = useState<{ query: string; start: number; end: number } | null>(null)
   const [worklogMinutes, setWorklogMinutes] = useState('')
   const [worklogBody, setWorklogBody] = useState('')
   const [worklogStartedAt, setWorklogStartedAt] = useState(() => {
     const localDate = new Date(Date.now() - new Date().getTimezoneOffset() * 60_000)
     return localDate.toISOString().slice(0, 16)
   })
-  const commentInput = useRef<HTMLTextAreaElement>(null)
-  const mentionQuery = useUsers(mentionSearch?.query ?? '')
   const refreshActivity = () => Promise.all([
     queryClient.invalidateQueries({
       queryKey: issueActivityQueryKey(issueId),
@@ -164,21 +273,9 @@ export function ActivityTimeline({ issueId }: { issueId: string }) {
     onSuccess: async () => {
       setBody('')
       setErrorMessage(null)
-      setMentionSearch(null)
       await refreshActivity()
     },
     onError: () => setErrorMessage('Your comment could not be posted. Please try again.'),
-  })
-  const updateMutation = useMutation({
-    mutationFn: ({ id, comment }: { id: string; comment: string }) => updateIssueComment(id, comment),
-    onSuccess: async () => {
-      setBody('')
-      setEditingComment(null)
-      setErrorMessage(null)
-      setMentionSearch(null)
-      await refreshActivity()
-    },
-    onError: () => setErrorMessage('Your comment could not be saved. Please try again.'),
   })
   const deleteMutation = useMutation({
     mutationFn: (commentId: string) => deleteIssueComment(commentId),
@@ -200,46 +297,11 @@ export function ActivityTimeline({ issueId }: { issueId: string }) {
     onError: () => setErrorMessage('Your worklog could not be saved. Please try again.'),
   })
 
-  const isSaving = createMutation.isPending || updateMutation.isPending
 
   function submitComment(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!body.trim()) return
-    if (editingComment) updateMutation.mutate({ id: editingComment, comment: body })
-    else createMutation.mutate(body)
-  }
-
-  function updateCommentBody(value: string, cursor: number) {
-    setBody(value)
-    const match = /(?:^|\s)@([\w.-]{2,64})$/.exec(value.slice(0, cursor))
-    if (!match) {
-      setMentionSearch(null)
-      return
-    }
-    const start = cursor - match[1].length - 1
-    setMentionSearch({ query: match[1], start, end: cursor })
-  }
-
-  function insertMention(candidate: { id: string }) {
-    if (!mentionSearch) return
-    const token = `@[${candidate.id}]`
-    const nextBody = body.slice(0, mentionSearch.start) + token + body.slice(mentionSearch.end)
-    const nextCursor = mentionSearch.start + token.length
-    setBody(nextBody)
-    setMentionSearch(null)
-    requestAnimationFrame(() => commentInput.current?.setSelectionRange(nextCursor, nextCursor))
-  }
-
-  function editComment(entry: ActivityEntry) {
-    setEditingComment(entry.id)
-    setBody(entry.body ?? '')
-    setErrorMessage(null)
-  }
-
-  function cancelEdit() {
-    setEditingComment(null)
-    setBody('')
-    setMentionSearch(null)
+    if (!body.trim() || createMutation.isPending) return
+    createMutation.mutate(body)
   }
 
   return (
@@ -279,39 +341,12 @@ export function ActivityTimeline({ issueId }: { issueId: string }) {
       )}
 
       <form className="timeline-comment-form" onSubmit={submitComment}>
-        <label htmlFor="timeline-comment-body">{editingComment ? 'Edit comment' : 'Add a comment'}</label>
-        <textarea
-          id="timeline-comment-body"
-          ref={commentInput}
-          value={body}
-          maxLength={10_000}
-          rows={4}
-          onChange={(event) => updateCommentBody(event.target.value, event.currentTarget.selectionStart)}
-          placeholder="Write a comment. Markdown is supported."
-          required
-        />
-        {mentionSearch && mentionQuery.data && mentionQuery.data.length > 0 && (
-          <div className="mention-suggestions" role="listbox" aria-label="Mention users">
-            {mentionQuery.data.map((candidate) => (
-              <button
-                type="button"
-                role="option"
-                aria-selected="false"
-                key={candidate.id}
-                onClick={() => insertMention(candidate)}
-              >
-                <strong>{candidate.display_name || candidate.username}</strong>
-                <span>@{candidate.username}</span>
-              </button>
-            ))}
-          </div>
-        )}
+        <CommentInput label="Add a comment" body={body} onChange={setBody} />
         <div className="timeline-form-footer">
           <span>Markdown supported · {body.length}/10000</span>
           <div>
-            {editingComment && <button className="workspace-quiet-button" type="button" onClick={cancelEdit}>Cancel</button>}
-            <button className="timeline-submit-button" type="submit" disabled={!body.trim() || isSaving}>
-              {isSaving ? 'Saving…' : editingComment ? 'Save comment' : 'Comment'}
+            <button className="timeline-submit-button" type="submit" disabled={!body.trim() || createMutation.isPending}>
+              {createMutation.isPending ? 'Saving…' : 'Comment'}
             </button>
           </div>
         </div>
@@ -353,7 +388,7 @@ export function ActivityTimeline({ issueId }: { issueId: string }) {
               avatarUrl={entry.actor_id === user?.id && identities.get(entry.actor_id)?.username
                 ? user.profile_picture_url : undefined}
               currentUserId={user?.id}
-              onEdit={editComment}
+              onSaved={refreshActivity}
               onDelete={(item) => deleteMutation.mutate(item.id)}
             />
           ))}

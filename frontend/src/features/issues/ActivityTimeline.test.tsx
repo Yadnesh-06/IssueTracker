@@ -197,11 +197,51 @@ describe('ActivityTimeline', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Comment' }))
     await waitFor(() => expect(createIssueComment).toHaveBeenCalledWith('issue-1', 'New **comment**'))
 
-    fireEvent.click(screen.getAllByRole('button', { name: 'Edit' })[0])
-    const editArea = screen.getByLabelText('Edit comment')
+    fireEvent.change(textarea, { target: { value: 'An independent draft' } })
+    const card = within(screen.getByText('Looks good').closest('article')!)
+    fireEvent.click(card.getByRole('button', { name: 'Edit' }))
+    const editArea = card.getByLabelText('Edit comment')
+    expect(editArea).toHaveValue('**Looks good**')
     fireEvent.change(editArea, { target: { value: 'Edited comment' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Save comment' }))
+    fireEvent.click(card.getByRole('button', { name: 'Save Changes' }))
     await waitFor(() => expect(updateIssueComment).toHaveBeenCalledWith('comment-own', 'Edited comment'))
+    await waitFor(() => expect(card.queryByLabelText('Edit comment')).not.toBeInTheDocument())
+    expect(textarea).toHaveValue('An independent draft')
+    expect(screen.getByText('A teammate comment')).toBeInTheDocument()
+  })
+
+  it('rejects blank edits and cancels without saving', async () => {
+    renderTimeline()
+    const card = within((await screen.findByText('Looks good')).closest('article')!)
+    fireEvent.click(card.getByRole('button', { name: 'Edit' }))
+    const editor = card.getByLabelText('Edit comment')
+    fireEvent.change(editor, { target: { value: '   ' } })
+    expect(card.getByRole('button', { name: 'Save Changes' })).toBeDisabled()
+    fireEvent.submit(editor.closest('form')!)
+    expect(updateIssueComment).not.toHaveBeenCalled()
+    fireEvent.click(card.getByRole('button', { name: 'Cancel' }))
+    expect(card.getByText('Looks good')).toBeInTheDocument()
+    expect(updateIssueComment).not.toHaveBeenCalled()
+  })
+
+  it('prevents duplicate saves and preserves a failed edit for retry', async () => {
+    let rejectSave!: (error: Error) => void
+    vi.mocked(updateIssueComment).mockImplementationOnce(() => new Promise((_, reject) => {
+      rejectSave = reject
+    }))
+    renderTimeline()
+    const card = within((await screen.findByText('Looks good')).closest('article')!)
+    fireEvent.click(card.getByRole('button', { name: 'Edit' }))
+    const editor = card.getByLabelText('Edit comment')
+    fireEvent.change(editor, { target: { value: 'Unsaved edit' } })
+    fireEvent.submit(editor.closest('form')!)
+    fireEvent.submit(editor.closest('form')!)
+    await waitFor(() => expect(updateIssueComment).toHaveBeenCalledExactlyOnceWith('comment-own', 'Unsaved edit'))
+    expect(card.getByRole('button', { name: 'Cancel' })).toBeDisabled()
+    await act(async () => rejectSave(new Error('Offline')))
+    expect(await card.findByRole('alert')).toHaveTextContent('Your comment could not be saved')
+    expect(editor).toHaveValue('Unsaved edit')
+    expect(card.getByRole('button', { name: 'Save Changes' })).toBeEnabled()
   })
 
   it('resolves a new comment author when the participant list still has its previous IDs', async () => {
