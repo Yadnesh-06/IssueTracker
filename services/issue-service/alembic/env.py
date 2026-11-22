@@ -7,6 +7,7 @@ from app.models import (  # noqa: F401
     Issue,
     OutboxEvent,
     Project,
+    Sprint,
 )
 from sqlalchemy import engine_from_config, pool
 

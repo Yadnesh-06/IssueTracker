@@ -7,6 +7,7 @@ from fastapi import FastAPI, HTTPException
 from app.api.internal_issues import router as internal_issues_router
 from app.api.issues import router as issues_router
 from app.api.projects import router as projects_router
+from app.api.sprints import router as sprints_router
 from app.database import engine
 
 logger = configure_logging("issue")
@@ -28,6 +29,7 @@ app.add_middleware(
 
 app.include_router(projects_router, prefix="/api")
 app.include_router(issues_router, prefix="/api")
+app.include_router(sprints_router, prefix="/api")
 app.include_router(internal_issues_router)
 
 
