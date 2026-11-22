@@ -785,6 +785,12 @@ body {
   font-weight: 700;
 }
 
+.activity-sync-message {
+  margin: 0.75rem 0;
+  color: #697286;
+  font-size: 0.8rem;
+}
+
 .mention-suggestions {
   display: grid;
   max-height: 220px;
