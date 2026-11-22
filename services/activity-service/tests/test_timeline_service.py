@@ -1,7 +1,8 @@
 from unittest.mock import MagicMock
 from uuid import uuid4
 
-from app.services.timeline_service import process_issue_event
+import pytest
+from app.services.timeline_service import _map_change, process_issue_event
 from sqlalchemy.dialects import postgresql
 
 
@@ -19,7 +20,7 @@ def make_payload(**overrides):
     return payload
 
 
-def make_statement(session, index=0):
+def make_statement(session, index=1):
     statement = session.execute.call_args_list[index].args[0]
     compiled = statement.compile(dialect=postgresql.dialect())
     return statement, compiled
@@ -27,6 +28,7 @@ def make_statement(session, index=0):
 
 def test_issue_updated_creates_idempotent_timeline_entry():
     session = MagicMock()
+    session.scalar.return_value = None
     event_id = uuid4()
     payload = make_payload(
         changes=[
@@ -43,7 +45,7 @@ def test_issue_updated_creates_idempotent_timeline_entry():
     )
 
     assert result is True
-    session.execute.assert_called_once()
+    assert session.execute.call_count == 2
 
     _, compiled = make_statement(session)
 
@@ -58,6 +60,7 @@ def test_issue_updated_creates_idempotent_timeline_entry():
 
 def test_assignee_change_maps_to_assigned_entry():
     session = MagicMock()
+    session.scalar.return_value = None
     payload = make_payload(
         changes=[
             {
@@ -76,6 +79,7 @@ def test_assignee_change_maps_to_assigned_entry():
 
 def test_link_changes_create_added_and_removed_entries():
     session = MagicMock()
+    session.scalar.return_value = None
     payload = make_payload(
         changes=[
             {
@@ -88,10 +92,10 @@ def test_link_changes_create_added_and_removed_entries():
 
     process_issue_event(session, uuid4(), "issue.updated", None, payload)
 
-    assert session.execute.call_count == 2
+    assert session.execute.call_count == 3
 
-    _, added = make_statement(session, 0)
-    _, removed = make_statement(session, 1)
+    _, added = make_statement(session, 1)
+    _, removed = make_statement(session, 2)
 
     assert added.params["type"] == "link_added"
     assert added.params["data"] == {"keys": ["TEST-4"]}
@@ -104,6 +108,7 @@ def test_link_changes_create_added_and_removed_entries():
 
 def test_issue_created_inserts_created_entry():
     session = MagicMock()
+    session.scalar.return_value = None
     event_id = uuid4()
     payload = make_payload()
 
@@ -112,15 +117,51 @@ def test_issue_created_inserts_created_entry():
     )
 
     assert result is True
-    session.execute.assert_called_once()
+    assert session.execute.call_count == 2
 
     _, compiled = make_statement(session)
     assert compiled.params["type"] == "created"
     assert compiled.params["event_id"] == f"{event_id}:0"
 
 
+def test_historical_create_uses_reporter_only_for_known_producer_shape():
+    session = MagicMock()
+    session.scalar.return_value = None
+    reporter_id = uuid4()
+    payload = make_payload(
+        reporter_id=str(reporter_id),
+        number=1,
+        description=None,
+        status="todo",
+        priority="low",
+        assignee_id=None,
+        parent_id=None,
+        labels=[],
+        story_points=None,
+        start_date=None,
+        due_date=None,
+        rank="U",
+    )
+    del payload["actor_id"], payload["changes"]
+    original = payload.copy()
+    process_issue_event(session, uuid4(), "issue.created", None, payload)
+    assert make_statement(session)[1].params["actor_id"] == reporter_id
+    assert payload == original
+
+    with pytest.raises(KeyError, match="actor_id"):
+        process_issue_event(session, uuid4(), "issue.created", None, {**payload, "extra": 1})
+
+    actor_id = uuid4()
+    session.reset_mock()
+    process_issue_event(
+        session, uuid4(), "issue.created", None, {**payload, "actor_id": str(actor_id)}
+    )
+    assert make_statement(session)[1].params["actor_id"] == actor_id
+
+
 def test_issue_deleted_removes_issue_timeline_entries():
     session = MagicMock()
+    session.scalar.return_value = None
     issue_id = uuid4()
 
     result = process_issue_event(
@@ -132,7 +173,8 @@ def test_issue_deleted_removes_issue_timeline_entries():
     )
 
     assert result is True
-    session.execute.assert_called_once()
+    assert session.execute.call_count == 3
+    assert "INSERT INTO deleted_issues" in str(make_statement(session)[1])
 
     statement = session.execute.call_args.args[0]
     compiled = statement.compile(dialect=postgresql.dialect())
@@ -143,6 +185,7 @@ def test_issue_deleted_removes_issue_timeline_entries():
 
 def test_unsupported_event_returns_false_without_database_operation():
     session = MagicMock()
+    session.scalar.return_value = None
 
     result = process_issue_event(
         session, uuid4(), "issue.unknown", None, {}
@@ -150,9 +193,6 @@ def test_unsupported_event_returns_false_without_database_operation():
 
     assert result is False
     session.execute.assert_not_called()
-
-
-from app.services.timeline_service import _map_change
 
 
 def test_status_change_mapping():
