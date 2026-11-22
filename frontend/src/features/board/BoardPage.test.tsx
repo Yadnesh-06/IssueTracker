@@ -3,14 +3,18 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { getProjectIssues, rankIssue } from '../../api/issues'
+import { getProjectIssues, rankIssue, updateIssueStatus } from '../../api/issues'
 import { getProjectSprints } from '../../api/sprints'
 import { getProjects } from '../../api/projects'
 import { getUsersByIds } from '../../api/users'
 import { BacklogPage } from '../backlog/BacklogPage'
 import { BoardPage } from './BoardPage'
 
-vi.mock('../../api/issues', () => ({ getProjectIssues: vi.fn(), rankIssue: vi.fn() }))
+vi.mock('../../api/issues', () => ({
+  getProjectIssues: vi.fn(),
+  rankIssue: vi.fn(),
+  updateIssueStatus: vi.fn(),
+}))
 vi.mock('../../api/sprints', () => ({ getProjectSprints: vi.fn() }))
 vi.mock('../../api/projects', () => ({ getProjects: vi.fn() }))
 vi.mock('../../api/users', () => ({ getUsersByIds: vi.fn() }))
@@ -105,6 +109,7 @@ describe('project board and backlog', () => {
       return [todoIssue, todoSibling, subtask]
     })
     vi.mocked(rankIssue).mockImplementation(async (issueId) => ({ id: issueId, rank: 'a1' }))
+    vi.mocked(updateIssueStatus).mockImplementation(async (issueId, status) => ({ id: issueId, status }))
     vi.mocked(getUsersByIds).mockResolvedValue([
       { id: 'user-2', username: 'alex', display_name: 'Alex Rivera', status: 'active' },
     ])
@@ -146,6 +151,68 @@ describe('project board and backlog', () => {
         { after_id: todoSibling.id, before_id: null },
       )
     })
+  })
+
+  it('patches status before rank when a card is dropped into another column', async () => {
+    renderPage('board')
+    const cardTitle = await screen.findByRole('heading', { name: 'Review the sprint plan' })
+    const dataTransfer = { setData: vi.fn(), effectAllowed: '' }
+
+    fireEvent.dragStart(cardTitle.closest('article')!, { dataTransfer })
+    const inProgressColumn = screen.getByRole('region', { name: 'In Progress' })
+    fireEvent.dragOver(inProgressColumn, { dataTransfer })
+    fireEvent.drop(inProgressColumn, { dataTransfer })
+
+    await waitFor(() => expect(rankIssue).toHaveBeenCalled())
+    expect(updateIssueStatus).toHaveBeenNthCalledWith(1, todoIssue.id, 'in_progress')
+    expect(rankIssue).toHaveBeenCalledWith(todoIssue.id, {
+      after_id: subtask.id,
+      before_id: todoSibling.id,
+    })
+    expect(vi.mocked(updateIssueStatus).mock.invocationCallOrder[0]).toBeLessThan(
+      vi.mocked(rankIssue).mock.invocationCallOrder[0],
+    )
+  })
+
+  it('compensates status and restores the board when the rank request fails', async () => {
+    vi.mocked(rankIssue).mockRejectedValueOnce(new Error('rank request failed'))
+    renderPage('board')
+    const cardTitle = await screen.findByRole('heading', { name: 'Review the sprint plan' })
+    const dataTransfer = { setData: vi.fn(), effectAllowed: '' }
+
+    fireEvent.dragStart(cardTitle.closest('article')!, { dataTransfer })
+    const inProgressColumn = screen.getByRole('region', { name: 'In Progress' })
+    fireEvent.drop(inProgressColumn, { dataTransfer })
+
+    await waitFor(() => expect(updateIssueStatus).toHaveBeenCalledTimes(2))
+    expect(updateIssueStatus).toHaveBeenNthCalledWith(2, todoIssue.id, 'todo')
+    expect(
+      within(screen.getByRole('region', { name: 'To Do' })).getByText('Review the sprint plan'),
+    ).toBeInTheDocument()
+    expect(
+      within(inProgressColumn).queryByText('Review the sprint plan'),
+    ).not.toBeInTheDocument()
+  })
+
+  it('restores the board and skips rank when the status request fails', async () => {
+    vi.mocked(updateIssueStatus).mockRejectedValueOnce(new Error('status request failed'))
+    renderPage('board')
+    const cardTitle = await screen.findByRole('heading', { name: 'Review the sprint plan' })
+    const dataTransfer = { setData: vi.fn(), effectAllowed: '' }
+
+    fireEvent.dragStart(cardTitle.closest('article')!, { dataTransfer })
+    const inProgressColumn = screen.getByRole('region', { name: 'In Progress' })
+    fireEvent.drop(inProgressColumn, { dataTransfer })
+
+    await screen.findByRole('alert')
+    expect(rankIssue).not.toHaveBeenCalled()
+    expect(updateIssueStatus).toHaveBeenCalledTimes(1)
+    expect(
+      within(screen.getByRole('region', { name: 'To Do' })).getByText('Review the sprint plan'),
+    ).toBeInTheDocument()
+    expect(
+      within(inProgressColumn).queryByText('Review the sprint plan'),
+    ).not.toBeInTheDocument()
   })
 
   it('shows backlog issues and sprint sections from the selected project', async () => {

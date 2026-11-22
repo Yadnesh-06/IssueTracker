@@ -25,3 +25,17 @@ export function getRankNeighbors(
     before_id: ordered[targetIndex + 1]?.id ?? null,
   }
 }
+
+export function getRankNeighborsAtEnd(
+  allIssues: IssueListItem[],
+  movingIssueId: string,
+): RankNeighbors {
+  const ordered = allIssues
+    .filter((issue) => issue.id !== movingIssueId)
+    .sort((left, right) => (left.rank < right.rank ? -1 : left.rank > right.rank ? 1 : 0))
+
+  return {
+    after_id: ordered.at(-1)?.id ?? null,
+    before_id: null,
+  }
+}
