@@ -33,3 +33,20 @@ class CommentWrite(BaseModel):
         if not value.strip():
             raise ValueError("Comment cannot be empty")
         return value
+
+
+class WorklogWrite(BaseModel):
+    minutes: int = Field(ge=1, le=1440)
+    body: str | None = Field(default=None, max_length=10_000)
+    started_at: datetime | None = None
+
+    @field_validator("started_at")
+    @classmethod
+    def require_timezone(cls, value: datetime | None) -> datetime | None:
+        if value is not None and (value.tzinfo is None or value.utcoffset() is None):
+            raise ValueError("started_at must include a timezone")
+        return value
+
+
+class ParticipantsResponse(BaseModel):
+    participants: list[UUID]
