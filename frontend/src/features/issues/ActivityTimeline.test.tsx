@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { focusManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -98,6 +98,7 @@ async function advance(ms: number) {
 describe('ActivityTimeline', () => {
   afterEach(() => {
     cleanup()
+    focusManager.setFocused(undefined)
     vi.useRealTimers()
   })
 
@@ -140,7 +141,7 @@ describe('ActivityTimeline', () => {
     expect(participants.getByText('Ada Lovelace')).toBeInTheDocument()
     expect(participants.getByText('alan')).toBeInTheDocument()
     expect(participants.queryByText('grace')).not.toBeInTheDocument()
-    expect(getUsersByIds).toHaveBeenCalledExactlyOnceWith(['user-a', 'user-b', 'user-c'])
+    expect(getUsersByIds).toHaveBeenCalledExactlyOnceWith(['user-a', 'user-b', 'user-c'], expect.any(AbortSignal))
   })
 
   it('uses the current user avatar when available and falls back to initials on error', async () => {
@@ -264,7 +265,7 @@ describe('ActivityTimeline', () => {
     await screen.findByText('Looks good', { selector: 'strong' })
     const comment = within(screen.getAllByRole('article')[1])
     expect(comment.getByText('Ada Lovelace')).toBeInTheDocument()
-    await waitFor(() => expect(getUsersByIds).toHaveBeenLastCalledWith(['user-a', 'user-b', 'user-c']))
+    await waitFor(() => expect(getUsersByIds).toHaveBeenLastCalledWith(['user-a', 'user-b', 'user-c'], expect.any(AbortSignal)))
     expect(getUsersByIds).toHaveBeenCalledTimes(2)
   })
 
@@ -302,7 +303,7 @@ describe('ActivityTimeline', () => {
       .mockResolvedValueOnce({ items: [ownComment], next_cursor: 'next-page' })
       .mockResolvedValueOnce({ items: [historyEntry], next_cursor: null })
     renderTimeline()
-    await waitFor(() => expect(getUsersByIds).toHaveBeenCalledExactlyOnceWith(['user-a', 'user-c']))
+    await waitFor(() => expect(getUsersByIds).toHaveBeenCalledExactlyOnceWith(['user-a', 'user-c'], expect.any(AbortSignal)))
     fireEvent.click(screen.getByRole('button', { name: 'Load older activity' }))
     expect(await screen.findByText('grace')).toBeInTheDocument()
     await act(async () => {
@@ -311,7 +312,7 @@ describe('ActivityTimeline', () => {
     expect(screen.queryByText('Outdated name')).not.toBeInTheDocument()
     expect(screen.getAllByText('Ada Lovelace')).toHaveLength(2)
     expect(getUsersByIds).toHaveBeenCalledTimes(2)
-    expect(getUsersByIds).toHaveBeenLastCalledWith(['user-a', 'user-b', 'user-c'])
+    expect(getUsersByIds).toHaveBeenLastCalledWith(['user-a', 'user-b', 'user-c'], expect.any(AbortSignal))
   })
 
   it('polls for new and changed comments, removes deleted entries, and preserves both drafts', async () => {
@@ -334,7 +335,7 @@ describe('ActivityTimeline', () => {
     fireEvent.click(ownCard.getByRole('button', { name: 'Edit' }))
     const editor = ownCard.getByLabelText('Edit comment')
     fireEvent.change(editor, { target: { value: 'Inline draft' } })
-    await advance(14_000)
+    await advance(4_000)
     expect(getIssueActivity).toHaveBeenCalledTimes(1)
 
     await advance(1_100)
@@ -366,7 +367,7 @@ describe('ActivityTimeline', () => {
     await advance(50)
     fireEvent.click(screen.getByRole('button', { name: 'Load older activity' }))
     await advance(50)
-    await advance(15_100)
+    await advance(5_100)
     expect(vi.mocked(getIssueActivity).mock.calls.map(([, cursor]) => cursor))
       .toEqual([undefined, 'old-cursor', undefined, 'fresh-cursor'])
     const articles = screen.getAllByRole('article')
@@ -384,14 +385,14 @@ describe('ActivityTimeline', () => {
       .mockResolvedValue({ items: [otherComment, ownComment], next_cursor: null })
     renderTimeline()
     await advance(50)
-    await advance(15_100)
+    await advance(5_100)
     expect(screen.getByRole('alert')).toHaveTextContent('Activity could not be refreshed.')
     expect(screen.getByText('Looks good')).toBeInTheDocument()
-    await advance(15_100)
+    await advance(5_100)
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     expect(screen.getByText('A teammate comment')).toBeInTheDocument()
     expect(getIssueActivity).toHaveBeenCalledTimes(3)
-    expect(getIssueParticipants).toHaveBeenCalledTimes(2)
+    expect(getIssueParticipants).toHaveBeenCalledTimes(1)
   })
 
   it('hides cached private activity and stops polling when membership is revoked', async () => {
@@ -402,13 +403,47 @@ describe('ActivityTimeline', () => {
     renderTimeline()
     await advance(50)
     expect(screen.getByText('Looks good')).toBeInTheDocument()
-    await advance(15_100)
+    await advance(5_100)
     expect(screen.getByRole('alert')).toHaveTextContent('Issue activity is unavailable.')
     expect(screen.queryByText('Looks good')).not.toBeInTheDocument()
     expect(screen.queryByRole('region', { name: 'Issue participants' })).not.toBeInTheDocument()
     await advance(60_000)
     expect(getIssueActivity).toHaveBeenCalledTimes(2)
     expect(getIssueParticipants).toHaveBeenCalledTimes(1)
+  })
+
+  it('refreshes participants at thirty seconds and aborts that read if activity access is revoked', async () => {
+    vi.useFakeTimers()
+    vi.mocked(getIssueParticipants)
+      .mockResolvedValueOnce({ participants: ['user-a'] })
+      .mockImplementation(() => new Promise(() => {}))
+    renderTimeline()
+    await advance(29_900)
+    expect(getIssueParticipants).toHaveBeenCalledTimes(1)
+    await advance(200)
+    expect(getIssueParticipants).toHaveBeenCalledTimes(2)
+    const signal = vi.mocked(getIssueParticipants).mock.lastCall?.[1]
+    expect(signal?.aborted).toBe(false)
+    vi.mocked(getIssueActivity).mockRejectedValue(new ApiError(404, 'ISSUE_NOT_FOUND', 'Issue not found'))
+    await advance(5_100)
+    expect(screen.getByRole('alert')).toHaveTextContent('Issue activity is unavailable.')
+    expect(signal?.aborted).toBe(true)
+  })
+
+  it('skips polling while hidden and does not overlap a slow activity read', async () => {
+    vi.useFakeTimers()
+    renderTimeline()
+    await advance(50)
+    focusManager.setFocused(false)
+    await advance(30_100)
+    expect(getIssueActivity).toHaveBeenCalledTimes(1)
+    expect(getIssueParticipants).toHaveBeenCalledTimes(1)
+
+    vi.mocked(getIssueActivity).mockImplementation(() => new Promise(() => {}))
+    await act(async () => { focusManager.setFocused(true) })
+    await advance(15_100)
+    expect(getIssueActivity).toHaveBeenCalledTimes(2)
+    expect(vi.mocked(getIssueActivity).mock.lastCall?.[3]?.aborted).toBe(false)
   })
 
   it('aborts an in-flight poll on unmount and schedules no further requests', async () => {
@@ -418,7 +453,7 @@ describe('ActivityTimeline', () => {
       .mockImplementation(() => new Promise(() => {}))
     const view = renderTimeline()
     await advance(50)
-    await advance(15_100)
+    await advance(5_100)
     const signal = vi.mocked(getIssueActivity).mock.lastCall?.[3]
     expect(signal?.aborted).toBe(false)
     view.unmount()

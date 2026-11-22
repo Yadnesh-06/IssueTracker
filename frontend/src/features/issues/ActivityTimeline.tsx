@@ -1,5 +1,5 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useId, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
 
 import { ApiError } from '../../api/ApiError'
 import {
@@ -18,7 +18,7 @@ import { useUsers } from '../../hooks/useUsers'
 import { issueActivityQueryKey, issueActivitySyncKey } from './activityRefresh'
 import { MarkdownContent } from './MarkdownContent'
 
-const ACTIVITY_REFRESH_MS = 15_000
+const ACTIVITY_REFRESH_MS = 5_000
 const PARTICIPANTS_REFRESH_MS = 30_000
 
 function isAccessDenied(error: unknown): boolean {
@@ -257,6 +257,12 @@ export function ActivityTimeline({ issueId }: { issueId: string }) {
     retry: false,
   })
   const accessDenied = isAccessDenied(activityQuery.error) || isAccessDenied(participantsQuery.error)
+  useEffect(() => {
+    if (!accessDenied) return
+    void queryClient.cancelQueries({ queryKey: issueActivityQueryKey(issueId) })
+    void queryClient.cancelQueries({ queryKey: ['issueParticipants', issueId], exact: true })
+    void queryClient.cancelQueries({ queryKey: ['issueActivityIdentities', issueId] })
+  }, [accessDenied, issueId, queryClient])
   // Start at the newest page so new comments are visible at any cursor depth.
   // Keep the newest copy of each entry and render the result in chronological order.
   const entriesById = new Map<string, ActivityEntry>()
@@ -270,7 +276,7 @@ export function ActivityTimeline({ issueId }: { issueId: string }) {
   const identityIds = [...new Set([...participantIds, ...entries.map((entry) => entry.actor_id)])].sort()
   const identitiesQuery = useQuery({
     queryKey: ['issueActivityIdentities', issueId, identityIds],
-    queryFn: () => getUsersByIds(identityIds),
+    queryFn: ({ signal }) => getUsersByIds(identityIds, signal),
     enabled: !accessDenied && !activityQuery.isPending && !participantsQuery.isPending && identityIds.length > 0,
     staleTime: 5 * 60_000,
     retry: false,

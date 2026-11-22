@@ -11,7 +11,7 @@ interface UserBatchResponse {
   users: UserSummary[]
 }
 
-export async function getUsersByIds(ids: string[]): Promise<UserSummary[]> {
+export async function getUsersByIds(ids: string[], signal?: AbortSignal): Promise<UserSummary[]> {
   const uniqueIds = [...new Set(ids)].sort()
   const groups: string[][] = []
 
@@ -24,6 +24,7 @@ export async function getUsersByIds(ids: string[]): Promise<UserSummary[]> {
       apiFetch<UserBatchResponse>('/api/users/batch', {
         method: 'POST',
         body: JSON.stringify({ user_ids: userIds }),
+        signal,
       }),
     ),
   )
