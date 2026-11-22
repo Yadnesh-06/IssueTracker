@@ -206,6 +206,7 @@ def test_get_issue_returns_details(stateless_client):
             key="TEST-2",
             title="Subtask",
             status=IssueStatus.IN_PROGRESS,
+            priority=IssuePriority.HIGH,
             assignee_id=uuid4(),
             type=IssueType.TASK,
         )
@@ -224,6 +225,7 @@ def test_get_issue_returns_details(stateless_client):
     assert response.json()["id"] == str(issue.id)
     assert response.json()["parent_key"] == "PARENT-1"
     assert response.json()["subtasks"][0]["key"] == "TEST-2"
+    assert response.json()["subtasks"][0]["priority"] == "high"
     assert response.json()["sprint_id"] is None
     assert "number" not in response.json()
     get_issue_mock.assert_called_once()
