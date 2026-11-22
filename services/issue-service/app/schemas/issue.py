@@ -25,7 +25,11 @@ class IssueCreate(BaseModel):
     parent_id: UUID | None = None
     sprint_id: UUID | None = None
     labels: list[str] = Field(default_factory=list)
-    story_points: Decimal | None = Field(default=None, ge=0)
+    story_points: Decimal | None = Field(
+        default=None,
+        ge=0,
+        le=Decimal("9999.9"),
+    )
     start_date: date | None = None
     due_date: date | None = None
 
@@ -193,6 +197,7 @@ class IssueSubtaskResponse(BaseModel):
     title: str
     status: IssueStatus
     assignee_id: UUID | None
+    priority: IssuePriority
     type: IssueType
 
 

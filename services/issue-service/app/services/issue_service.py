@@ -314,10 +314,6 @@ def update_issue(
         ):
             raise InvalidIssueUpdateError("Start date cannot be after due date")
 
-        new_type = updates.get("type", issue.type)
-        if issue.parent_id is not None and new_type != IssueType.TASK:
-            raise InvalidParentIssueError()
-
         if "sprint_id" in updates and updates["sprint_id"] is not None:
             sprint = db.scalar(
                 select(Sprint)
@@ -403,16 +399,18 @@ def create_issue(
             raise ProjectNotFoundError()
 
         parent_key = None
+        inherits_parent_sprint = False
         if data.parent_id is not None:
             parent = db.get(Issue, data.parent_id)
 
             if parent is None or parent.project_id != data.project_id:
                 raise ParentIssueNotFoundError()
 
-            if parent.parent_id is not None or data.type.value != "task":
+            if parent.parent_id is not None:
                 raise InvalidParentIssueError()
 
             parent_key = parent.key
+            inherits_parent_sprint = True
 
         sprint_id = data.sprint_id
         if data.parent_id is not None:
@@ -426,7 +424,10 @@ def create_issue(
             if (
                 sprint is None
                 or sprint.project_id != data.project_id
-                or sprint.state == SprintState.COMPLETED
+                or (
+                    sprint.state == SprintState.COMPLETED
+                    and not inherits_parent_sprint
+                )
             ):
                 raise InvalidSprintAssignmentError()
 

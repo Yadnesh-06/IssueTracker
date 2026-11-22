@@ -1,3 +1,5 @@
+import { Link } from 'react-router-dom'
+
 import type { IssueListItem } from '../../api/issues'
 import type { IssueStatus } from '../../api/issues'
 
@@ -17,6 +19,10 @@ interface IssueCardProps {
   moveUpDisabled?: boolean
   moveDownDisabled?: boolean
   isMoving?: boolean
+  draggable?: boolean
+  isDragging?: boolean
+  onDragStart?: React.DragEventHandler<HTMLElement>
+  onDragEnd?: React.DragEventHandler<HTMLElement>
 }
 
 export function IssueCard({
@@ -28,6 +34,10 @@ export function IssueCard({
   moveUpDisabled = false,
   moveDownDisabled = false,
   isMoving = false,
+  draggable = false,
+  isDragging = false,
+  onDragStart,
+  onDragEnd,
 }: IssueCardProps) {
   const typeLabel = issue.type === 'bug' ? 'Bug' : issue.type === 'story' ? 'Story' : 'Task'
   const initials = assigneeName
@@ -38,12 +48,18 @@ export function IssueCard({
     .join('')
 
   return (
-    <article className={compact ? 'issue-card issue-card-compact' : 'issue-card'}>
+    <article
+      className={`${compact ? 'issue-card issue-card-compact' : 'issue-card'}${draggable ? ' issue-card-draggable' : ''}${isDragging ? ' issue-card-dragging' : ''}`}
+      draggable={draggable}
+      onDragStart={onDragStart}
+      onDragEnd={onDragEnd}
+      title={draggable ? `Drag ${issue.key} to a status column` : undefined}
+    >
       <div className="issue-card-topline">
-        <span className="issue-key">{issue.key}</span>
+        <Link className="issue-key issue-card-link" to={`/issues/${issue.id}`}>{issue.key}</Link>
         <span className={`issue-type issue-type-${issue.type}`}>{typeLabel}</span>
       </div>
-      <h3>{issue.title}</h3>
+      <h3><Link className="issue-card-link" to={`/issues/${issue.id}`}>{issue.title}</Link></h3>
       {issue.parent_id && issue.parent_key && (
         <p className="issue-parent-label">
           <span aria-hidden="true">↳</span> Subtask of <strong>{issue.parent_key}</strong>
