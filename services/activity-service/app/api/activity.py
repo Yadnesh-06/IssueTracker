@@ -2,14 +2,18 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 from common.auth import CurrentUser, get_current_user
-from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, status
 
 from app.core.database import SessionLocal
-from app.schemas import ActivityResponse, CommentCreate, CommentResponse
+from app.schemas import ActivityEntryResponse, ActivityResponse, CommentWrite
 from app.services.activity_query_service import get_activity
 from app.services.comment_service import (
+    CommentNotFoundError,
+    CommentNotOwnedError,
     create_comment,
+    delete_comment,
     publish_comment_added_best_effort,
+    update_comment,
 )
 from app.services.issue_client import (
     IssueNotFoundError,
@@ -26,6 +30,7 @@ router = APIRouter(tags=["Activity"])
 )
 def get_issue_activity(
     issue_id: UUID,
+    _current_user: Annotated[CurrentUser, Depends(get_current_user)],
     filter: Literal["all", "comments", "history", "worklog"] = Query(
         default="all"
     ),
@@ -73,15 +78,14 @@ def get_issue_activity(
         ) from exc
 
 
-
 @router.post(
     "/api/issues/{issue_id}/comments",
-    response_model=CommentResponse,
-    status_code=201,
+    response_model=ActivityEntryResponse,
+    status_code=status.HTTP_201_CREATED,
 )
 def add_issue_comment(
     issue_id: UUID,
-    payload: CommentCreate,
+    payload: CommentWrite,
     current_user: Annotated[CurrentUser, Depends(get_current_user)],
     authorization: Annotated[str, Header()],
 ):
@@ -124,3 +128,73 @@ def add_issue_comment(
     publish_comment_added_best_effort(comment)
 
     return comment
+
+
+@router.patch(
+    "/api/comments/{comment_id}",
+    response_model=ActivityEntryResponse,
+)
+def edit_issue_comment(
+    comment_id: UUID,
+    data: CommentWrite,
+    current_user: Annotated[CurrentUser, Depends(get_current_user)],
+):
+    if SessionLocal is None:
+        raise HTTPException(status_code=503, detail="Database is unavailable")
+
+    try:
+        with SessionLocal() as session:
+            return update_comment(
+                session,
+                comment_id=comment_id,
+                actor_id=current_user.id,
+                body=data.body,
+            )
+    except CommentNotFoundError as exc:
+        raise HTTPException(
+            status_code=404,
+            detail={"code": "COMMENT_NOT_FOUND", "message": "Comment not found"},
+        ) from exc
+    except CommentNotOwnedError as exc:
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "code": "COMMENT_FORBIDDEN",
+                "message": "Only the comment author can edit it",
+            },
+        ) from exc
+
+
+@router.delete(
+    "/api/comments/{comment_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+def remove_issue_comment(
+    comment_id: UUID,
+    current_user: Annotated[CurrentUser, Depends(get_current_user)],
+) -> Response:
+    if SessionLocal is None:
+        raise HTTPException(status_code=503, detail="Database is unavailable")
+
+    try:
+        with SessionLocal() as session:
+            delete_comment(
+                session,
+                comment_id=comment_id,
+                actor_id=current_user.id,
+            )
+    except CommentNotFoundError as exc:
+        raise HTTPException(
+            status_code=404,
+            detail={"code": "COMMENT_NOT_FOUND", "message": "Comment not found"},
+        ) from exc
+    except CommentNotOwnedError as exc:
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "code": "COMMENT_FORBIDDEN",
+                "message": "Only the comment author can delete it",
+            },
+        ) from exc
+
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

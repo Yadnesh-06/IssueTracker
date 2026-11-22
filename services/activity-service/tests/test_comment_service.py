@@ -1,40 +1,119 @@
+from datetime import UTC
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
-from uuid import UUID
+from uuid import UUID, uuid4
 
+import pytest
 from app.services import comment_service
+from app.services.comment_service import (
+    CommentNotFoundError,
+    CommentNotOwnedError,
+    create_comment,
+    delete_comment,
+    update_comment,
+)
 
-ISSUE_ID = UUID("11111111-1111-4111-8111-111111111111")
 COMMENT_ID = UUID("22222222-2222-4222-8222-222222222222")
-ACTOR_ID = UUID("33333333-3333-4333-8333-333333333333")
 
 
-def test_create_comment_persists_timeline_entry():
+def test_create_comment_persists_author_and_body():
     session = MagicMock()
+    issue_id = uuid4()
+    actor_id = uuid4()
 
-    comment = comment_service.create_comment(
+    entry = create_comment(
         session,
-        issue_id=ISSUE_ID,
-        actor_id=ACTOR_ID,
+        issue_id=issue_id,
+        actor_id=actor_id,
         body="**Markdown** comment",
     )
 
-    session.add.assert_called_once()
+    session.add.assert_called_once_with(entry)
     session.commit.assert_called_once()
-    session.refresh.assert_called_once_with(comment)
+    session.refresh.assert_called_once_with(entry)
+    assert entry.entry_type == "comment"
+    assert entry.issue_id == issue_id
+    assert entry.actor_id == actor_id
+    assert entry.body == "**Markdown** comment"
+    assert entry.data == {}
 
-    assert comment.issue_id == ISSUE_ID
-    assert comment.actor_id == ACTOR_ID
-    assert comment.entry_type == "comment"
-    assert comment.body == "**Markdown** comment"
-    assert comment.data == {}
+
+def test_update_comment_only_allows_author_and_sets_edited_time():
+    actor_id = uuid4()
+    entry = SimpleNamespace(
+        actor_id=actor_id,
+        entry_type="comment",
+        deleted_at=None,
+        body="before",
+        edited_at=None,
+    )
+    session = MagicMock()
+    session.scalar.return_value = entry
+
+    updated = update_comment(
+        session,
+        comment_id=uuid4(),
+        actor_id=actor_id,
+        body="after",
+    )
+
+    assert updated.body == "after"
+    assert updated.edited_at.tzinfo == UTC
+    session.commit.assert_called_once()
+
+
+def test_update_comment_forbids_other_author():
+    entry = SimpleNamespace(actor_id=uuid4(), deleted_at=None)
+    session = MagicMock()
+    session.scalar.return_value = entry
+
+    with pytest.raises(CommentNotOwnedError):
+        update_comment(
+            session,
+            comment_id=uuid4(),
+            actor_id=uuid4(),
+            body="unauthorized edit",
+        )
+
+    session.commit.assert_not_called()
+
+
+def test_delete_comment_soft_deletes_and_forbids_other_author():
+    actor_id = uuid4()
+    entry = SimpleNamespace(actor_id=actor_id, deleted_at=None)
+    session = MagicMock()
+    session.scalar.return_value = entry
+
+    delete_comment(session, comment_id=uuid4(), actor_id=actor_id)
+
+    assert entry.deleted_at is not None
+    session.commit.assert_called_once()
+
+    session.scalar.return_value = SimpleNamespace(actor_id=uuid4(), deleted_at=None)
+    session.reset_mock()
+    with pytest.raises(CommentNotOwnedError):
+        delete_comment(session, comment_id=uuid4(), actor_id=uuid4())
+    session.commit.assert_not_called()
+
+
+def test_update_missing_comment_raises_not_found():
+    session = MagicMock()
+    session.scalar.return_value = None
+
+    with pytest.raises(CommentNotFoundError):
+        update_comment(
+            session,
+            comment_id=uuid4(),
+            actor_id=uuid4(),
+            body="body",
+        )
 
 
 def test_publish_comment_added_publishes_event():
     comment = SimpleNamespace(
         id=COMMENT_ID,
-        issue_id=ISSUE_ID,
-        actor_id=ACTOR_ID,
+        issue_id=uuid4(),
+        actor_id=uuid4(),
         body="A comment",
     )
     event = SimpleNamespace(

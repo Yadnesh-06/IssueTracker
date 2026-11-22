@@ -6,6 +6,7 @@ from uuid import UUID
 import pytest
 from app.api import activity as activity_api
 from app.main import app
+from app.services import comment_service
 from common.auth import CurrentUser, get_current_user
 from fastapi.testclient import TestClient
 
@@ -38,8 +39,11 @@ def test_add_comment_returns_created_comment(client, monkeypatch):
         id=COMMENT_ID,
         issue_id=ISSUE_ID,
         actor_id=ACTOR_ID,
+        entry_type="comment",
         body="**Markdown** comment",
+        data={},
         created_at=datetime(2026, 11, 21, 5, 0, tzinfo=UTC),
+        edited_at=None,
     )
 
     monkeypatch.setattr(activity_api, "validate_issue", MagicMock())
@@ -74,8 +78,16 @@ def test_add_comment_returns_created_comment(client, monkeypatch):
     )
 
     assert response.status_code == 201
-    assert response.json()["id"] == str(COMMENT_ID)
-    assert response.json()["body"] == "**Markdown** comment"
+    assert response.json() == {
+        "id": str(COMMENT_ID),
+        "issue_id": str(ISSUE_ID),
+        "actor_id": str(ACTOR_ID),
+        "type": "comment",
+        "body": "**Markdown** comment",
+        "data": {},
+        "created_at": "2026-11-21T05:00:00Z",
+        "edited_at": None,
+    }
     activity_api.validate_issue.assert_called_once_with(
         ISSUE_ID,
         "Bearer test-token",
@@ -88,6 +100,38 @@ def test_add_comment_returns_created_comment(client, monkeypatch):
     )
     publish.assert_called_once_with(comment)
     assert call_order == ["create", "publish"]
+
+
+def test_add_comment_remains_created_when_publish_fails(client, monkeypatch):
+    session = mock_session(monkeypatch)
+
+    def populate_generated_fields(comment):
+        comment.id = COMMENT_ID
+        comment.created_at = datetime(2026, 11, 21, 5, 0, tzinfo=UTC)
+
+    session.refresh.side_effect = populate_generated_fields
+    monkeypatch.setattr(activity_api, "validate_issue", MagicMock())
+    publish = MagicMock(side_effect=RuntimeError("RabbitMQ unavailable"))
+    monkeypatch.setattr(comment_service, "publish_comment_added", publish)
+
+    response = client.post(
+        f"/api/issues/{ISSUE_ID}/comments",
+        json={"body": "A comment"},
+        headers={"Authorization": "Bearer test-token"},
+    )
+
+    assert response.status_code == 201
+    assert response.json()["id"] == str(COMMENT_ID)
+    session.commit.assert_called_once_with()
+    publish.assert_called_once_with(session.add.call_args.args[0])
+
+
+def test_add_comment_registers_one_post_route():
+    routes = [
+        route for route in activity_api.router.routes
+        if route.path == "/api/issues/{issue_id}/comments" and "POST" in route.methods
+    ]
+    assert len(routes) == 1
 
 
 def test_add_comment_rejects_missing_authentication(monkeypatch):

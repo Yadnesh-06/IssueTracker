@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class ActivityEntryResponse(BaseModel):
@@ -23,15 +23,13 @@ class ActivityResponse(BaseModel):
     next_cursor: str | None
     worklog_total_minutes: int | None = None
 
-class CommentCreate(BaseModel):
-    body: str = Field(min_length=1, max_length=10000)
 
+class CommentWrite(BaseModel):
+    body: str = Field(min_length=1, max_length=10_000)
 
-class CommentResponse(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
-    id: UUID
-    issue_id: UUID
-    actor_id: UUID
-    body: str
-    created_at: datetime
+    @field_validator("body")
+    @classmethod
+    def require_non_whitespace(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Comment cannot be empty")
+        return value

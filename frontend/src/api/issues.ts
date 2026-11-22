@@ -23,6 +23,21 @@ export interface IssueListItem {
   updated_at: string
 }
 
+export interface IssueDetail extends IssueListItem {
+  project_id: string
+  description: string | null
+  start_date: string | null
+  created_at: string
+  subtasks: Array<{
+    id: string
+    key: string
+    title: string
+    status: IssueStatus
+    assignee_id: string | null
+    type: IssueType
+  }>
+}
+
 interface IssueListResponse {
   items: IssueListItem[]
   total: number
@@ -58,6 +73,10 @@ export function updateIssueStatus(
     `/api/issues/${issueId}`,
     { method: 'PATCH', body: JSON.stringify({ status }) },
   )
+}
+
+export function getIssueDetails(issueId: string): Promise<IssueDetail> {
+  return apiFetch<IssueDetail>(`/api/issues/${issueId}`)
 }
 
 export async function getProjectIssues({
