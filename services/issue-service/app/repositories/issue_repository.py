@@ -6,7 +6,6 @@ from sqlalchemy.orm import Session, aliased
 from app.models import (
     Issue,
     IssueLink,
-    IssueLinkType,
     IssuePriority,
     IssueStatus,
     IssueType,
@@ -82,11 +81,6 @@ def get_issue_links(db: Session, issue_id: UUID) -> list[dict]:
         .where(IssueLink.linked_issue_id == issue_id)
     ).all()
 
-    reverse_types = {
-        IssueLinkType.BLOCKS: "is_blocked_by",
-        IssueLinkType.RELATES_TO: "relates_to",
-        IssueLinkType.DUPLICATES: "duplicates",
-    }
 
     links = [
         {
@@ -102,7 +96,7 @@ def get_issue_links(db: Session, issue_id: UUID) -> list[dict]:
             "linked_issue_id": row.id,
             "linked_issue_key": row.key,
             "linked_issue_title": row.title,
-            "link_type": reverse_types[row.link_type],
+            "link_type": row.link_type.value,
         }
         for row in incoming
     )
