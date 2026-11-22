@@ -1,14 +1,19 @@
-import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { useState, type FormEvent } from 'react'
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useRef, useState, type FormEvent } from 'react'
 
 import {
+  createIssueWorklog,
   createIssueComment,
   deleteIssueComment,
   getIssueActivity,
+  getIssueParticipants,
   updateIssueComment,
+  type ActivityFilter,
   type ActivityEntry,
 } from '../../api/activity'
+import { getUsersByIds, type UserSummary } from '../../api/users'
 import { useAuth } from '../../auth/useAuth'
+import { useUsers } from '../../hooks/useUsers'
 import { MarkdownContent } from './MarkdownContent'
 
 function displayValue(value: unknown): string {
@@ -32,6 +37,7 @@ function historyText(entry: ActivityEntry): string {
   if (type === 'link_added') return `linked ${displayValue(data.keys)}`
   if (type === 'link_removed') return `removed link to ${displayValue(data.keys)}`
   if (type === 'field_changed') return `updated ${displayValue(data.field)}`
+  if (type === 'worklog') return `logged ${displayValue(data.minutes)} minutes`
   return type.replaceAll('_', ' ')
 }
 
@@ -48,7 +54,10 @@ function ActivityItem({
 }) {
   const isComment = entry.type === 'comment'
   const isOwner = isComment && entry.actor_id === currentUserId
-  const date = new Date(entry.created_at)
+  const timestamp = entry.type === 'worklog' && typeof entry.data.started_at === 'string'
+    ? entry.data.started_at
+    : entry.created_at
+  const date = new Date(timestamp)
 
   return (
     <article className={`timeline-entry${isComment ? ' timeline-entry-comment' : ''}`}>
@@ -59,9 +68,9 @@ function ActivityItem({
             <strong>{entry.actor_id === currentUserId ? 'You' : 'A teammate'}</strong>{' '}
             {isComment ? 'commented' : historyText(entry)}
           </p>
-          <time dateTime={entry.created_at}>{date.toLocaleString()}</time>
+          <time dateTime={timestamp}>{date.toLocaleString()}</time>
         </div>
-        {isComment && entry.body && <MarkdownContent source={entry.body} />}
+        {(isComment || entry.type === 'worklog') && entry.body && <MarkdownContent source={entry.body} />}
         {isComment && entry.edited_at && <span className="timeline-edited">Edited</span>}
         {isOwner && (
           <div className="timeline-entry-actions">
@@ -77,22 +86,42 @@ function ActivityItem({
 export function ActivityTimeline({ issueId }: { issueId: string }) {
   const queryClient = useQueryClient()
   const { user } = useAuth()
-  const queryKey = ['issueActivity', issueId]
+  const [filter, setFilter] = useState<ActivityFilter>('all')
+  const queryKey = ['issueActivity', issueId, filter]
   const activityQuery = useInfiniteQuery({
     queryKey,
-    queryFn: ({ pageParam }) => getIssueActivity(issueId, pageParam),
+    queryFn: ({ pageParam }) => filter === 'all'
+      ? getIssueActivity(issueId, pageParam)
+      : getIssueActivity(issueId, pageParam, filter),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (page) => page.next_cursor ?? undefined,
+  })
+  const participantsQuery = useQuery({
+    queryKey: ['issueParticipants', issueId],
+    queryFn: async () => {
+      const { participants } = await getIssueParticipants(issueId)
+      return participants.length ? getUsersByIds(participants) : []
+    },
   })
   const [body, setBody] = useState('')
   const [editingComment, setEditingComment] = useState<string | null>(null)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
-  const refreshActivity = () => queryClient.invalidateQueries({ queryKey })
+  const [mentionSearch, setMentionSearch] = useState<{ query: string; start: number; end: number } | null>(null)
+  const [worklogMinutes, setWorklogMinutes] = useState('')
+  const [worklogBody, setWorklogBody] = useState('')
+  const [worklogStartedAt, setWorklogStartedAt] = useState(() => {
+    const localDate = new Date(Date.now() - new Date().getTimezoneOffset() * 60_000)
+    return localDate.toISOString().slice(0, 16)
+  })
+  const commentInput = useRef<HTMLTextAreaElement>(null)
+  const mentionQuery = useUsers(mentionSearch?.query ?? '')
+  const refreshActivity = () => queryClient.invalidateQueries({ queryKey: ['issueActivity', issueId] })
   const createMutation = useMutation({
     mutationFn: (comment: string) => createIssueComment(issueId, comment),
     onSuccess: async () => {
       setBody('')
       setErrorMessage(null)
+      setMentionSearch(null)
       await refreshActivity()
     },
     onError: () => setErrorMessage('Your comment could not be posted. Please try again.'),
@@ -103,6 +132,7 @@ export function ActivityTimeline({ issueId }: { issueId: string }) {
       setBody('')
       setEditingComment(null)
       setErrorMessage(null)
+      setMentionSearch(null)
       await refreshActivity()
     },
     onError: () => setErrorMessage('Your comment could not be saved. Please try again.'),
@@ -111,6 +141,20 @@ export function ActivityTimeline({ issueId }: { issueId: string }) {
     mutationFn: (commentId: string) => deleteIssueComment(commentId),
     onSuccess: refreshActivity,
     onError: () => setErrorMessage('Your comment could not be deleted. Please try again.'),
+  })
+  const worklogMutation = useMutation({
+    mutationFn: () => createIssueWorklog(issueId, {
+      minutes: Number(worklogMinutes),
+      body: worklogBody.trim() || null,
+      started_at: new Date(worklogStartedAt).toISOString(),
+    }),
+    onSuccess: async () => {
+      setWorklogMinutes('')
+      setWorklogBody('')
+      setErrorMessage(null)
+      await refreshActivity()
+    },
+    onError: () => setErrorMessage('Your worklog could not be saved. Please try again.'),
   })
 
   const entries = activityQuery.data?.pages.flatMap((page) => page.items) ?? []
@@ -123,6 +167,27 @@ export function ActivityTimeline({ issueId }: { issueId: string }) {
     else createMutation.mutate(body)
   }
 
+  function updateCommentBody(value: string, cursor: number) {
+    setBody(value)
+    const match = /(?:^|\s)@([\w.-]{2,64})$/.exec(value.slice(0, cursor))
+    if (!match) {
+      setMentionSearch(null)
+      return
+    }
+    const start = cursor - match[1].length - 1
+    setMentionSearch({ query: match[1], start, end: cursor })
+  }
+
+  function insertMention(candidate: { id: string }) {
+    if (!mentionSearch) return
+    const token = `@[${candidate.id}]`
+    const nextBody = body.slice(0, mentionSearch.start) + token + body.slice(mentionSearch.end)
+    const nextCursor = mentionSearch.start + token.length
+    setBody(nextBody)
+    setMentionSearch(null)
+    requestAnimationFrame(() => commentInput.current?.setSelectionRange(nextCursor, nextCursor))
+  }
+
   function editComment(entry: ActivityEntry) {
     setEditingComment(entry.id)
     setBody(entry.body ?? '')
@@ -132,6 +197,7 @@ export function ActivityTimeline({ issueId }: { issueId: string }) {
   function cancelEdit() {
     setEditingComment(null)
     setBody('')
+    setMentionSearch(null)
   }
 
   return (
@@ -144,17 +210,54 @@ export function ActivityTimeline({ issueId }: { issueId: string }) {
         <span className="timeline-count">{entries.length} entries loaded</span>
       </div>
 
+      <section className="timeline-participants" aria-label="Issue participants">
+        <h3>Participants</h3>
+        {participantsQuery.isPending ? <span className="workspace-muted">Loading…</span>
+          : participantsQuery.isError ? <span className="workspace-muted">Unable to load participants</span>
+            : participantsQuery.data?.length ? (
+              <div className="participant-list">
+                {participantsQuery.data.map((participant: UserSummary) => (
+                  <span className="participant-chip" key={participant.id} title={participant.id}>
+                    {participant.display_name || participant.username || 'Inactive user'}
+                  </span>
+                ))}
+              </div>
+            ) : <span className="workspace-muted">No participants yet</span>}
+      </section>
+
+      <div className="activity-filter-tabs" role="tablist" aria-label="Activity type">
+        <button type="button" role="tab" aria-selected={filter === 'all'} onClick={() => setFilter('all')}>All activity</button>
+        <button type="button" role="tab" aria-selected={filter === 'worklog'} onClick={() => setFilter('worklog')}>Worklogs</button>
+      </div>
+
       <form className="timeline-comment-form" onSubmit={submitComment}>
         <label htmlFor="timeline-comment-body">{editingComment ? 'Edit comment' : 'Add a comment'}</label>
         <textarea
           id="timeline-comment-body"
+          ref={commentInput}
           value={body}
           maxLength={10_000}
           rows={4}
-          onChange={(event) => setBody(event.target.value)}
+          onChange={(event) => updateCommentBody(event.target.value, event.currentTarget.selectionStart)}
           placeholder="Write a comment. Markdown is supported."
           required
         />
+        {mentionSearch && mentionQuery.data && mentionQuery.data.length > 0 && (
+          <div className="mention-suggestions" role="listbox" aria-label="Mention users">
+            {mentionQuery.data.map((candidate) => (
+              <button
+                type="button"
+                role="option"
+                aria-selected="false"
+                key={candidate.id}
+                onClick={() => insertMention(candidate)}
+              >
+                <strong>{candidate.display_name || candidate.username}</strong>
+                <span>@{candidate.username}</span>
+              </button>
+            ))}
+          </div>
+        )}
         <div className="timeline-form-footer">
           <span>Markdown supported · {body.length}/10000</span>
           <div>
@@ -165,6 +268,28 @@ export function ActivityTimeline({ issueId }: { issueId: string }) {
           </div>
         </div>
       </form>
+      {filter === 'worklog' && (
+        <form
+          className="timeline-worklog-form"
+          onSubmit={(event) => {
+            event.preventDefault()
+            if (Number(worklogMinutes) >= 1 && Number(worklogMinutes) <= 1440) worklogMutation.mutate()
+          }}
+        >
+          <h3>Log work</h3>
+          <div className="worklog-fields">
+            <label>Minutes<input type="number" min="1" max="1440" required value={worklogMinutes} onChange={(event) => setWorklogMinutes(event.target.value)} /></label>
+            <label>Started at<input type="datetime-local" required value={worklogStartedAt} onChange={(event) => setWorklogStartedAt(event.target.value)} /></label>
+          </div>
+          <label>Description<textarea rows={2} maxLength={10_000} value={worklogBody} onChange={(event) => setWorklogBody(event.target.value)} /></label>
+          <button className="timeline-submit-button" type="submit" disabled={!worklogMinutes || worklogMutation.isPending}>
+            {worklogMutation.isPending ? 'Saving…' : 'Save worklog'}
+          </button>
+        </form>
+      )}
+      {filter === 'worklog' && activityQuery.data?.pages[0]?.worklog_total_minutes != null && (
+        <p className="worklog-total">Total logged: {activityQuery.data.pages[0].worklog_total_minutes} minutes</p>
+      )}
       {errorMessage && <p className="workspace-inline-error" role="alert">{errorMessage}</p>}
 
       {activityQuery.isPending && <p className="workspace-state" role="status">Loading activity…</p>}
