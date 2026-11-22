@@ -76,10 +76,10 @@ it('validates dates, displays structured API validation, and creates an issue wi
   expect(createIssue).not.toHaveBeenCalled()
 
   fireEvent.change(due, { target: { value: '2026-11-24' } })
-  const assignee = screen.getByRole('searchbox', { name: 'Assignee' })
+  const assignee = screen.getByRole('combobox', { name: 'Assignee' })
   fireEvent.focus(assignee)
   fireEvent.change(assignee, { target: { value: 'LOVELACE' } })
-  fireEvent.click(await screen.findByRole('button', { name: 'Ada Lovelace (@ada)' }))
+  fireEvent.click(await screen.findByRole('option', { name: 'Ada Lovelace (@ada)' }))
   fireEvent.click(submit)
   expect(await screen.findByRole('alert')).toHaveTextContent('assignee id: Assignee is inactive.')
   expect(title).toHaveValue('Fix login')
@@ -133,12 +133,12 @@ it('returns to the detail without writing when the edit form is unchanged', asyn
 
 it('shows only active project members and searches case-insensitively by username', async () => {
   renderForm('/projects/project-id/issues/new')
-  const input = screen.getByRole('searchbox', { name: 'Assignee' })
+  const input = screen.getByRole('combobox', { name: 'Assignee' })
   fireEvent.focus(input)
-  expect(await screen.findByRole('button', { name: 'Ada Lovelace (@ada)' })).toBeInTheDocument()
-  expect(screen.queryByRole('button', { name: /outsider|disabled/i })).toBeNull()
+  expect(await screen.findByRole('option', { name: 'Ada Lovelace (@ada)' })).toBeInTheDocument()
+  expect(screen.queryByRole('option', { name: /outsider|disabled/i })).toBeNull()
   fireEvent.change(input, { target: { value: 'ADA' } })
-  expect(screen.getByRole('button', { name: 'Ada Lovelace (@ada)' })).toBeInTheDocument()
+  expect(screen.getByRole('option', { name: 'Ada Lovelace (@ada)' })).toBeInTheDocument()
   fireEvent.change(input, { target: { value: 'missing' } })
   expect(screen.getByText('No matching project members.')).toBeInTheDocument()
 })
@@ -146,7 +146,7 @@ it('shows only active project members and searches case-insensitively by usernam
 it('reports roster lookup failure', async () => {
   vi.mocked(getProjectMembers).mockRejectedValue(new Error('offline'))
   renderForm('/projects/project-id/issues/new')
-  fireEvent.focus(screen.getByRole('searchbox', { name: 'Assignee' }))
+  fireEvent.focus(screen.getByRole('combobox', { name: 'Assignee' }))
   expect(await screen.findByRole('alert')).toHaveTextContent('Unable to load project members.')
 })
 
@@ -154,7 +154,7 @@ it('displays an existing assignee and supports clearing it', async () => {
   vi.mocked(getIssue).mockResolvedValue({ ...issueFixture, assignee_id: active.id })
   vi.mocked(updateIssue).mockResolvedValue(issueFixture)
   renderForm('/issues/issue-id/edit')
-  const input = await screen.findByRole('searchbox', { name: 'Assignee' })
+  const input = await screen.findByRole('combobox', { name: 'Assignee' })
   await within(input.parentElement!).findByRole('button', { name: 'Clear assignee' })
   await screen.findByDisplayValue('Ada Lovelace (@ada)')
   fireEvent.click(screen.getByRole('button', { name: 'Clear assignee' }))
@@ -199,4 +199,46 @@ it('allows a status-only change on an issue with legacy values', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
   await screen.findByRole('heading', { name: 'Fix login' })
   expect(updateIssue).toHaveBeenCalledWith('issue-id', { status: 'done' })
+})
+
+
+it('keeps focus on the combobox while navigating its anchored popup', async () => {
+  const other = { id: 'other-id', username: 'grace', display_name: 'Grace Hopper' }
+  vi.mocked(getProjectMembers).mockResolvedValue([active, other].map(({ id }) => ({
+    id, user_id: id, project_id: 'project-id', role: 'member', added_at: '',
+  })))
+  vi.mocked(getUsersByIds).mockResolvedValue([active, other])
+  renderForm('/projects/project-id/issues/new')
+
+  const input = screen.getByRole('combobox', { name: 'Assignee' })
+  input.focus()
+  const listbox = await screen.findByRole('listbox')
+  const [first, second] = within(listbox).getAllByRole('option')
+  expect(input.closest('.issue-assignee-anchor')).toContainElement(listbox)
+  expect(listbox.closest('.issue-assignee-dropdown')).toBeInTheDocument()
+  expect(input).toHaveAttribute('aria-controls', listbox.id)
+
+  fireEvent.keyDown(input, { key: 'ArrowDown' })
+  expect(input).toHaveAttribute('aria-activedescendant', first.id)
+  fireEvent.keyDown(input, { key: 'ArrowDown' })
+  expect(second).toHaveAttribute('aria-selected', 'true')
+  fireEvent.keyDown(input, { key: 'ArrowUp' })
+  expect(input).toHaveAttribute('aria-activedescendant', first.id)
+  fireEvent.keyDown(input, { key: 'Enter' })
+  expect(input).toHaveFocus()
+  expect(input).toHaveValue('Ada Lovelace (@ada)')
+  expect(input).toHaveAttribute('aria-expanded', 'false')
+  expect(screen.queryByRole('listbox')).toBeNull()
+
+  fireEvent.keyDown(input, { key: 'ArrowUp' })
+  expect(input).toHaveAttribute('aria-activedescendant', second.id)
+  fireEvent.keyDown(input, { key: 'Escape' })
+  expect(input).toHaveFocus()
+  expect(input).toHaveValue('Ada Lovelace (@ada)')
+  expect(screen.queryByRole('listbox')).toBeNull()
+
+  fireEvent.click(input)
+  expect(await screen.findByRole('listbox')).toBeInTheDocument()
+  fireEvent.pointerDown(screen.getByRole('heading', { name: 'Create issue' }))
+  expect(screen.queryByRole('listbox')).toBeNull()
 })
