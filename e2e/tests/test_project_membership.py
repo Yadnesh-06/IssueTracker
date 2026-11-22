@@ -94,7 +94,13 @@ def test_membership_across_services(stack):
             "/api/issues",
             201,
             token=admin,
-            json={"title": "Private issue", "type": "task", "project_id": project_id},
+            json={
+                "title": "Private issue",
+                "description": "Private details",
+                "priority": "low",
+                "type": "task",
+                "project_id": project_id,
+            },
         ).json()
         issue_path = f"/api/issues/{issue['id']}"
         sprint = request(

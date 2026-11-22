@@ -34,6 +34,8 @@ def test_issue_events_match_json_contracts(db_session):
             project_id=project.id,
             type="task",
             title="Event contract issue",
+            description="Details",
+            priority="low",
         ),
         reporter_id=actor_id,
         request_id="contract-create-request",

@@ -206,6 +206,8 @@ def test_create_issue_returns_201(client):
                 "project_id": str(issue.project_id),
                 "type": "task",
                 "title": "Test issue",
+                "description": "Details",
+                "priority": "low",
             },
         )
 
@@ -754,9 +756,9 @@ def test_put_issue_replaces_editable_fields(stateless_client):
             json={
                 "type": "task",
                 "title": "Replacement title",
-                "description": None,
+                "description": "Replacement description",
                 "status": "todo",
-                "priority": "none",
+                "priority": "low",
                 "assignee_id": None,
                 "labels": [],
                 "story_points": None,
@@ -810,13 +812,26 @@ def test_patch_issue_rejects_immutable_ids(stateless_client, field):
     update_mock.assert_not_called()
 
 
-def test_patch_issue_rejects_null_required_fields(stateless_client):
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("title", None),
+        ("title", "  "),
+        ("description", None),
+        ("description", "\t "),
+        ("description", ""),
+        ("priority", "none"),
+        ("priority", None),
+        ("type", None),
+    ],
+)
+def test_patch_issue_rejects_clearing_required_fields(stateless_client, field, value):
     authenticate_client(stateless_client)
 
     response = stateless_client.patch(
         f"/api/issues/{uuid4()}",
         headers=auth_headers(),
-        json={"title": None},
+        json={field: value},
     )
 
     assert response.status_code == 422
@@ -854,6 +869,8 @@ def test_create_issue_without_authentication_returns_401(client):
             "project_id": str(uuid4()),
             "type": "task",
             "title": "Unauthenticated issue",
+            "description": "Details",
+            "priority": "low",
         },
     )
 
@@ -896,6 +913,8 @@ def test_create_issue_error_responses(
                 "project_id": str(uuid4()),
                 "type": "task",
                 "title": "Test issue",
+                "description": "Details",
+                "priority": "low",
             },
         )
 
@@ -913,6 +932,8 @@ def test_create_issue_with_invalid_payload_returns_422(client):
             "project_id": str(uuid4()),
             "type": "invalid",
             "title": "Test issue",
+            "description": "Details",
+            "priority": "low",
         },
     )
 
@@ -929,6 +950,8 @@ def test_create_issue_rejects_negative_story_points(stateless_client):
             "project_id": str(uuid4()),
             "type": "task",
             "title": "Negative estimate",
+            "description": "Details",
+            "priority": "low",
             "story_points": -1,
         },
     )
@@ -947,6 +970,8 @@ def test_create_issue_rejects_start_date_after_due_date(stateless_client):
             "project_id": str(uuid4()),
             "type": "task",
             "title": "Invalid date range",
+            "description": "Details",
+            "priority": "low",
             "start_date": "2026-03-15",
             "due_date": "2026-03-14",
         },
@@ -973,6 +998,8 @@ def test_create_issue_allows_equal_leap_day_dates(stateless_client):
                 "project_id": str(issue.project_id),
                 "type": "task",
                 "title": "Leap day work",
+                "description": "Details",
+                "priority": "low",
                 "start_date": "2024-02-29",
                 "due_date": "2024-02-29",
             },
@@ -983,3 +1010,38 @@ def test_create_issue_allows_equal_leap_day_dates(stateless_client):
     assert response.json()["due_date"] == "2024-02-29"
     assert create_mock.call_args.kwargs["data"].start_date == date(2024, 2, 29)
     assert create_mock.call_args.kwargs["data"].due_date == date(2024, 2, 29)
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("title", None),
+        ("title", ""),
+        ("title", "  "),
+        ("description", None),
+        ("description", ""),
+        ("description", " \t"),
+        ("type", None),
+        ("type", "invalid"),
+        ("priority", None),
+        ("priority", "none"),
+        ("priority", "invalid"),
+    ],
+)
+def test_create_requires_valid_fields(stateless_client, field, value):
+    authenticate_client(stateless_client)
+    data = {
+        "project_id": str(uuid4()),
+        "title": "Valid title",
+        "description": "Valid description",
+        "type": "task",
+        "priority": "low",
+    }
+    if value is None:
+        del data[field]
+    else:
+        data[field] = value
+    response = stateless_client.post("/api/issues", json=data)
+    assert response.status_code == 422
+    assert response.json()["code"] == "VALIDATION_ERROR"
+    assert response.json()["details"]["errors"][0]["field"] == f"body.{field}"

@@ -7,10 +7,13 @@ export const issueStatuses = {
   in_review: 'In Review',
   done: 'Done',
 } as const
-export const issuePriorities = { none: 'None', low: 'Low', medium: 'Medium', high: 'High' } as const
+export const issueAssignmentPriorities = { low: 'Low', medium: 'Medium', high: 'High' } as const
+export const issuePriorities = { none: 'None', ...issueAssignmentPriorities } as const
 
 export type IssueStatus = keyof typeof issueStatuses
 export type IssuePriority = keyof typeof issuePriorities
+export type IssueAssignmentPriority = keyof typeof issueAssignmentPriorities
+
 export type IssueType = keyof typeof issueTypes
 
 export interface IssueFields {
@@ -25,10 +28,15 @@ export interface IssueFields {
   due_date: string | null
 }
 
-export type IssueCreate = Pick<IssueFields, 'type' | 'title'> &
-  Partial<IssueFields> & { project_id: string; parent_id?: string | null }
+type EditableIssueFields = Omit<IssueFields, 'description' | 'priority'> & {
+  description: string
+  priority: IssueAssignmentPriority
+}
 
-export type IssuePatch = Partial<IssueFields & { status: keyof typeof issueStatuses }>
+export type IssueCreate = Pick<EditableIssueFields, 'type' | 'title' | 'description' | 'priority'> &
+  Partial<EditableIssueFields> & { project_id: string; parent_id?: string | null }
+
+export type IssuePatch = Partial<EditableIssueFields & { status: keyof typeof issueStatuses }>
 
 export interface IssueResponse extends IssueFields {
   id: string

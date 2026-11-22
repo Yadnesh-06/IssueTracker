@@ -68,7 +68,13 @@ def test_private_resources_follow_membership(client, membership_context, monkeyp
     monkeypatch.setattr(
         projects, "validate_active_user", lambda user_id: user_id == member
     )
-    issue_data = {"project_id": project_id, "type": "task", "title": "Private issue"}
+    issue_data = {
+        "project_id": project_id,
+        "type": "task",
+        "title": "Private issue",
+        "description": "Private details",
+        "priority": "low",
+    }
     assert (
         client.post(
             "/api/issues", json={**issue_data, "assignee_id": str(outsider)}
@@ -115,3 +121,34 @@ def test_private_resources_follow_membership(client, membership_context, monkeyp
     assert client.delete(f"{path}/{member}").status_code == 204
     login(member)
     assert_hidden()
+
+
+def test_create_unassigned_child_and_reject_inactive_member(
+    client, membership_context, monkeypatch
+):
+    _, path, _, member, _ = membership_context
+    project_id = path.split("/")[-2]
+    monkeypatch.setattr(projects, "validate_active_user", lambda _: True)
+    assert client.post(path, json={"user_id": str(member)}).status_code == 201
+    monkeypatch.setattr(
+        "app.services.issue_service.validate_active_user", lambda _: False
+    )
+    data = {
+        "project_id": project_id,
+        "title": "Parent",
+        "description": "Parent details",
+        "type": "task",
+        "priority": "medium",
+    }
+    parent = client.post("/api/issues", json=data)
+    assert parent.status_code == 201
+    child_data = {**data, "title": "Child", "parent_id": parent.json()["id"]}
+    invalid = client.post(
+        "/api/issues", json={**child_data, "assignee_id": str(member)}
+    )
+    assert invalid.status_code == 422
+    assert invalid.json()["code"] == "INVALID_ASSIGNEE"
+    child = client.post("/api/issues", json=child_data)
+    assert child.status_code == 201
+    assert child.json()["parent_id"] == parent.json()["id"]
+    assert child.json()["assignee_id"] is None

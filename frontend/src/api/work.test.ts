@@ -14,7 +14,7 @@ it('sends authenticated project and issue requests using the service contract', 
   setAccessToken('test-token')
 
   const project = { key: 'TEAM', name: 'Team' }
-  const issue = { project_id: 'project-id', type: 'bug', title: 'A bug' } as const
+  const issue = { project_id: 'project-id', type: 'bug', title: 'A bug', description: 'Reproduction steps', priority: 'low' } as const
   await listProjects(20, 40)
   await createProject(project)
   await listIssues({
@@ -23,7 +23,7 @@ it('sends authenticated project and issue requests using the service contract', 
   })
   await createIssue(issue)
   await getIssue('issue-id')
-  await updateIssue('issue-id', { description: null })
+  await updateIssue('issue-id', { description: 'Updated steps' })
 
   expect(fetchMock.mock.calls.map(([url, options]) => [
     new URL(String(url)).pathname, options?.method ?? 'GET', options?.body,
@@ -33,7 +33,7 @@ it('sends authenticated project and issue requests using the service contract', 
     ['/api/issues', 'GET', undefined],
     ['/api/issues', 'POST', JSON.stringify(issue)],
     ['/api/issues/issue-id', 'GET', undefined],
-    ['/api/issues/issue-id', 'PATCH', '{"description":null}'],
+    ['/api/issues/issue-id', 'PATCH', '{"description":"Updated steps"}'],
   ])
   expect(new URL(String(fetchMock.mock.calls[0][0])).search).toBe('?limit=20&offset=40')
   const issueParams = new URL(String(fetchMock.mock.calls[2][0])).searchParams

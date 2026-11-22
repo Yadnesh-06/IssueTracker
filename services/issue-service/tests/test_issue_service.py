@@ -56,6 +56,8 @@ def setup_issue_creation():
         project_id=project_id,
         type=IssueType.TASK,
         title="Test issue",
+        description="Details",
+        priority="low",
     )
 
     return db, data, reporter_id, project_id

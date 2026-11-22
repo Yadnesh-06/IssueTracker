@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { getIssue, getProjectIssues, updateIssue } from '../../api/issues'
+import { createIssue, getIssue, getProjectIssues, updateIssue } from '../../api/issues'
 import { ApiError } from '../../api/ApiError'
 import { issueFixture } from './issueFixture'
 import type { IssueDetail } from '../../api/issues'
@@ -172,4 +172,30 @@ it('hides previously loaded details when the API denies access', async () => {
   expect(await screen.findByRole('heading', { name: 'Issue not found' })).toBeInTheDocument()
   expect(screen.queryByText(issue.title)).toBeNull()
   expect(screen.queryByRole('button', { name: 'Save changes' })).toBeNull()
+})
+
+
+it('keeps inline subtask creation on the parent with the required fields', async () => {
+  vi.mocked(getIssue).mockResolvedValue(issue)
+  vi.mocked(getProjectIssues).mockResolvedValue([])
+  vi.mocked(createIssue).mockResolvedValue({ ...issueFixture, number: 2, parent_id: issue.id })
+  renderIssueDetails()
+
+  fireEvent.click(await screen.findByRole('button', { name: 'Add subtask' }))
+  expect(screen.getByLabelText('Type')).toHaveValue('')
+  expect(screen.getByLabelText('Priority')).toHaveValue('')
+  fireEvent.change(screen.getByLabelText('Summary'), { target: { value: 'Test the fix' } })
+  fireEvent.change(screen.getByLabelText('Description'), { target: { value: 'Check the result' } })
+  fireEvent.change(screen.getByLabelText('Type'), { target: { value: 'task' } })
+  fireEvent.change(screen.getByLabelText('Priority'), { target: { value: 'medium' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Create subtask' }))
+  await waitFor(() => expect(createIssue).toHaveBeenCalledWith({
+    project_id: issue.project_id,
+    parent_id: issue.id,
+    title: 'Test the fix',
+    description: 'Check the result',
+    type: 'task',
+    priority: 'medium',
+    assignee_id: null,
+  }))
 })

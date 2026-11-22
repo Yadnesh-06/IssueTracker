@@ -50,7 +50,7 @@ beforeEach(() => {
   vi.mocked(getUsersByIds).mockResolvedValue([active, inactive, { id: 'outsider-id', username: 'outsider' }])
 })
 
-it('validates dates, displays structured API validation, and creates an issue with backend defaults', async () => {
+it('validates dates, displays structured API validation, and creates an issue with required fields', async () => {
   vi.mocked(getIssue).mockResolvedValue(issueFixture)
   vi.mocked(createIssue)
     .mockRejectedValueOnce(new ApiError(422, 'VALIDATION_ERROR', 'Request validation failed', {
@@ -64,6 +64,9 @@ it('validates dates, displays structured API validation, and creates an issue wi
   const due = screen.getByLabelText('Due date')
   const submit = screen.getByRole('button', { name: 'Create issue' })
   fireEvent.change(title, { target: { value: 'Fix login' } })
+  fireEvent.change(screen.getByLabelText('Description'), { target: { value: 'Login fails' } })
+  fireEvent.change(screen.getByLabelText('Priority'), { target: { value: 'high' } })
+  fireEvent.change(screen.getByLabelText('Parent issue ID'), { target: { value: 'parent-id' } })
   fireEvent.change(screen.getByLabelText('Type'), { target: { value: 'bug' } })
   fireEvent.change(start, { target: { value: '2026-11-23' } })
   fireEvent.change(due, { target: { value: '2026-11-21' } })
@@ -86,7 +89,7 @@ it('validates dates, displays structured API validation, and creates an issue wi
 
   expect(await screen.findByRole('heading', { name: 'Fix login' })).toBeInTheDocument()
   expect(createIssue).toHaveBeenLastCalledWith({
-    project_id: 'project-id', title: 'Fix login', type: 'bug', start_date: '2026-11-23', due_date: '2026-11-24',
+    project_id: 'project-id', title: 'Fix login', type: 'bug', description: 'Login fails', priority: 'high', parent_id: 'parent-id', start_date: '2026-11-23', due_date: '2026-11-24',
   })
 })
 
@@ -158,4 +161,42 @@ it('displays an existing assignee and supports clearing it', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
   await screen.findByRole('heading', { name: 'Fix login' })
   expect(updateIssue).toHaveBeenCalledWith('issue-id', { assignee_id: null })
+})
+
+
+it('requires meaningful title and description, type, and priority before creating', () => {
+  renderForm('/projects/project-id/issues/new')
+  const submit = screen.getByRole('button', { name: 'Create issue' })
+  const title = screen.getByLabelText('Title')
+  const description = screen.getByLabelText('Description')
+  const type = screen.getByLabelText('Type')
+  const priority = screen.getByLabelText('Priority')
+  expect(type).toHaveValue('')
+  expect(priority).toHaveValue('')
+  expect(within(priority).queryByRole('option', { name: 'None' })).toBeNull()
+  fireEvent.change(title, { target: { value: '   ' } })
+  fireEvent.click(submit)
+  expect(title).toHaveAccessibleDescription('Enter a title with 1?200 characters.')
+  fireEvent.change(title, { target: { value: 'Valid title' } })
+  fireEvent.change(description, { target: { value: '   ' } })
+  fireEvent.click(submit)
+  expect(description).toHaveAccessibleDescription('Enter a description.')
+  fireEvent.change(description, { target: { value: 'Valid description' } })
+  fireEvent.click(submit)
+  expect(type).toHaveAccessibleDescription('Select an issue type.')
+  fireEvent.change(type, { target: { value: 'task' } })
+  fireEvent.click(submit)
+  expect(priority).toHaveAccessibleDescription('Select a priority.')
+  expect(createIssue).not.toHaveBeenCalled()
+})
+
+it('allows a status-only change on an issue with legacy values', async () => {
+  const legacyIssue = { ...issueFixture, description: null, priority: 'none' as const }
+  vi.mocked(getIssue).mockResolvedValue(legacyIssue)
+  vi.mocked(updateIssue).mockResolvedValue({ ...legacyIssue, status: 'done' })
+  renderForm('/issues/issue-id/edit')
+  fireEvent.change(await screen.findByLabelText('Status'), { target: { value: 'done' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+  await screen.findByRole('heading', { name: 'Fix login' })
+  expect(updateIssue).toHaveBeenCalledWith('issue-id', { status: 'done' })
 })
