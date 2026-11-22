@@ -93,6 +93,7 @@ def test_private_resources_follow_membership(client, membership_context, monkeyp
         assert client.get(f"/api/sprints?project={project_id}").status_code == 404
         assert client.get(f"/api/issues/{issue_id}").status_code == 404
         assert client.get(f"/internal/issues/{issue_id}").status_code == 404
+        assert client.post("/internal/issues/accessible", json=[issue_id]).json() == []
         assert (
             client.patch(
                 f"/api/issues/{issue_id}", json={"title": "Changed"}
@@ -106,6 +107,9 @@ def test_private_resources_follow_membership(client, membership_context, monkeyp
     login(member)
     assert client.get(f"/api/issues/{issue_id}").status_code == 200
     assert client.get(f"/internal/issues/{issue_id}").status_code == 200
+    assert client.post("/internal/issues/accessible", json=[issue_id]).json() == [
+        issue_id
+    ]
     assert client.get(f"/api/sprints?project={project_id}").status_code == 200
     login(admin)
     assert client.delete(f"{path}/{member}").status_code == 204

@@ -10,6 +10,7 @@ def list_notifications(
     session: Session,
     recipient_id: UUID,
     limit: int = 50,
+    allowed_issue_ids: set[UUID] | None = None,
 ) -> list[Notification]:
     statement = (
         select(Notification)
@@ -21,12 +22,15 @@ def list_notifications(
         .limit(limit)
     )
 
+    if allowed_issue_ids is not None:
+        statement = statement.where(Notification.issue_id.in_(allowed_issue_ids))
     return list(session.scalars(statement).all())
 
 
 def count_unread_notifications(
     session: Session,
     recipient_id: UUID,
+    allowed_issue_ids: set[UUID] | None = None,
 ) -> int:
     statement = (
         select(func.count())
@@ -37,6 +41,8 @@ def count_unread_notifications(
         )
     )
 
+    if allowed_issue_ids is not None:
+        statement = statement.where(Notification.issue_id.in_(allowed_issue_ids))
     return session.scalar(statement) or 0
 
 
@@ -51,3 +57,17 @@ def get_notification_for_recipient(
     )
 
     return session.scalar(statement)
+
+
+def list_notification_issue_ids(
+    session: Session,
+    recipient_id: UUID,
+    *,
+    unread_only: bool = False,
+) -> list[UUID]:
+    statement = select(Notification.issue_id).where(
+        Notification.recipient_id == recipient_id
+    )
+    if unread_only:
+        statement = statement.where(Notification.read_at.is_(None))
+    return list(session.scalars(statement.distinct()).all())

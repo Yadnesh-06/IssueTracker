@@ -1,13 +1,16 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from common.auth import CurrentUser, get_current_user
+from fastapi import APIRouter, Body, Depends, HTTPException, status
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.database import get_db
+from app.models import Issue
 from app.schemas.issue import IssueInternalLookup
 from app.services.issue_service import get_issue_internal_lookup
-from app.services.project_access import require_issue_access
+from app.services.project_access import project_ids_for, require_issue_access
 
 router = APIRouter(
     prefix="/internal/issues",
@@ -36,3 +39,17 @@ def get_internal_issue_endpoint(
         )
 
     return issue
+
+
+@router.post("/accessible", response_model=list[UUID])
+def get_accessible_issue_ids(
+    issue_ids: Annotated[list[UUID], Body(max_length=100)],
+    current_user: Annotated[CurrentUser, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+):
+    return db.scalars(
+        select(Issue.id).where(
+            Issue.id.in_(issue_ids),
+            Issue.project_id.in_(project_ids_for(current_user.id)),
+        )
+    ).all()

@@ -2,7 +2,7 @@ from typing import Annotated
 from uuid import UUID
 
 from common.auth import CurrentUser, get_current_user
-from fastapi import APIRouter, Depends, Query, Response, status
+from fastapi import APIRouter, Depends, Header, Query, Response, status
 from sqlalchemy.orm import Session
 
 from app.database import get_db
@@ -32,11 +32,13 @@ def get_notifications(
         Depends(get_current_user),
     ],
     db: Annotated[Session, Depends(get_db)],
+    authorization: Annotated[str, Header()],
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
 ):
     return list_user_notifications(
         db,
         user_id=current_user.id,
+        authorization=authorization,
         limit=limit,
     )
 
@@ -51,11 +53,13 @@ def get_unread_notifications_count(
         Depends(get_current_user),
     ],
     db: Annotated[Session, Depends(get_db)],
+    authorization: Annotated[str, Header()],
 ):
     return UnreadCountResponse(
         unread_count=get_unread_count(
             db,
             user_id=current_user.id,
+            authorization=authorization,
         )
     )
 
@@ -71,11 +75,13 @@ def read_notification(
         Depends(get_current_user),
     ],
     db: Annotated[Session, Depends(get_db)],
+    authorization: Annotated[str, Header()],
 ) -> Response:
     mark_notification_read(
         db,
         notification_id=notification_id,
         user_id=current_user.id,
+        authorization=authorization,
     )
 
     return Response(

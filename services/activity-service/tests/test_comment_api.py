@@ -21,7 +21,7 @@ def client():
         id=ACTOR_ID,
         username="commenter",
     )
-    yield TestClient(app)
+    yield TestClient(app, headers={"Authorization": "Bearer test-token"})
     app.dependency_overrides.clear()
 
 
@@ -50,9 +50,7 @@ def test_add_comment_returns_created_comment(client, monkeypatch):
     call_order = []
 
     create = MagicMock(
-        side_effect=lambda *args, **kwargs: (
-            call_order.append("create") or comment
-        )
+        side_effect=lambda *args, **kwargs: call_order.append("create") or comment
     )
 
     def fake_publish_comment_added(created_comment):
@@ -128,7 +126,8 @@ def test_add_comment_remains_created_when_publish_fails(client, monkeypatch):
 
 def test_add_comment_registers_one_post_route():
     routes = [
-        route for route in activity_api.router.routes
+        route
+        for route in activity_api.router.routes
         if route.path == "/api/issues/{issue_id}/comments" and "POST" in route.methods
     ]
     assert len(routes) == 1

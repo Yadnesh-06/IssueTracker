@@ -57,7 +57,7 @@ def create_comment(
     return entry
 
 
-def _get_comment(session: Session, comment_id: UUID) -> TimelineEntry:
+def get_comment(session: Session, comment_id: UUID) -> TimelineEntry:
     entry = session.scalar(
         select(TimelineEntry).where(
             TimelineEntry.id == comment_id,
@@ -82,7 +82,7 @@ def update_comment(
     actor_id: UUID,
     body: str,
 ) -> TimelineEntry:
-    entry = _get_comment(session, comment_id)
+    entry = get_comment(session, comment_id)
     _require_owner(entry, actor_id)
     entry.body = body
     entry.data = {"mentioned_user_ids": extract_mentioned_user_ids(body)}
@@ -98,7 +98,7 @@ def delete_comment(
     comment_id: UUID,
     actor_id: UUID,
 ) -> None:
-    entry = _get_comment(session, comment_id)
+    entry = get_comment(session, comment_id)
     _require_owner(entry, actor_id)
     entry.deleted_at = datetime.now(UTC)
     session.commit()
