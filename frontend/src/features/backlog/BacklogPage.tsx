@@ -118,6 +118,7 @@ export function BacklogPage() {
               <IssueCard
                 key={issue.id}
                 issue={issue}
+                projectId={projectId!}
                 assigneeName={assignees.nameOf(issue.assignee_id) ?? undefined}
                 compact
                 onMoveUp={index > 0 ? () => moveIssue(issue.id, backlogQuery.data[index - 1].id, 'before') : undefined}
@@ -174,6 +175,7 @@ export function BacklogPage() {
                           <IssueCard
                             key={issue.id}
                             issue={issue}
+                            projectId={projectId!}
                             assigneeName={assignees.nameOf(issue.assignee_id) ?? undefined}
                             compact
                             onMoveUp={issueIndex > 0 ? () => moveIssue(issue.id, issues[issueIndex - 1].id, 'before') : undefined}

@@ -1,7 +1,7 @@
 from unittest.mock import MagicMock
 from uuid import uuid4
 
-from app.services.timeline_service import _map_change, process_issue_event
+from app.services.timeline_service import process_issue_event
 from sqlalchemy.dialects import postgresql
 
 
@@ -151,10 +151,21 @@ def test_unsupported_event_returns_false_without_database_operation():
     assert result is False
     session.execute.assert_not_called()
 
+
+from app.services.timeline_service import _map_change
+
+
 def test_status_change_mapping():
     assert _map_change("status", "open", "in_progress") == (
         "status_changed",
         {"from": "open", "to": "in_progress"},
+    )
+
+
+def test_assignee_mapping():
+    assert _map_change("assignee_id", None, "user-123") == (
+        "assigned",
+        {"from": None, "to": "user-123"},
     )
 
 
@@ -175,11 +186,7 @@ def test_description_change_does_not_expose_description():
 def test_title_change_mapping():
     assert _map_change("title", "Old title", "New title") == (
         "field_changed",
-        {
-            "field": "title",
-            "from": "Old title",
-            "to": "New title",
-        },
+        {"field": "title", "from": "Old title", "to": "New title"},
     )
 
 

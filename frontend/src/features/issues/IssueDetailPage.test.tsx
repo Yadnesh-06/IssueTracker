@@ -3,18 +3,32 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { getIssueDetails, updateIssueStoryPoints } from '../../api/issues'
+import { getIssue, getProjectIssues, updateIssue } from '../../api/issues'
 import type { IssueDetail } from '../../api/issues'
 import { IssueDetailPage } from './IssueDetailPage'
 
 vi.mock('../../api/issues', () => ({
   createIssue: vi.fn(),
-  getIssueDetails: vi.fn(),
-  updateIssueStoryPoints: vi.fn(),
+  createIssueLink: vi.fn(),
+  deleteIssueLink: vi.fn(),
+  getIssue: vi.fn(),
+  getProjectIssues: vi.fn(),
+  updateIssue: vi.fn(),
 }))
-vi.mock('../../components/NotificationBell', () => ({ NotificationBell: () => null }))
+vi.mock('../projects/useProject', () => ({
+  useProject: () => ({
+    project: { id: 'project-1', name: 'Demo', key: 'DEMO' },
+    isPending: false,
+    isError: false,
+  }),
+}))
+vi.mock('../projects/ProjectWorkspace', () => ({
+  ProjectWorkspace: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+}))
 vi.mock('../../hooks/useUsers', () => ({ useUsers: () => ({ data: [] }) }))
-vi.mock('../projects/useAssigneeNames', () => ({ useAssigneeNames: () => ({ nameOf: () => null }) }))
+vi.mock('../projects/useAssigneeNames', () => ({
+  useAssigneeNames: () => ({ nameOf: () => null }),
+}))
 vi.mock('./ActivityTimeline', () => ({ ActivityTimeline: () => null }))
 
 const issue: IssueDetail = {
@@ -39,6 +53,7 @@ const issue: IssueDetail = {
   start_date: null,
   created_at: '2026-01-01T00:00:00Z',
   subtasks: [],
+  issue_links: [],
 }
 
 function renderIssueDetails() {
@@ -56,23 +71,26 @@ function renderIssueDetails() {
   )
 }
 
-describe('IssueDetailPage story points', () => {
+describe('IssueDetailPage advanced fields', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    vi.mocked(getIssueDetails).mockResolvedValue(issue)
-    vi.mocked(updateIssueStoryPoints).mockResolvedValue({ ...issue, story_points: 0 })
+    vi.mocked(getIssue).mockResolvedValue(issue)
+    vi.mocked(getProjectIssues).mockResolvedValue([])
+    vi.mocked(updateIssue).mockResolvedValue({ ...issue, story_points: 0 })
   })
 
-  it('allows setting an issue estimate to zero', async () => {
+  it('allows setting story points to zero', async () => {
     renderIssueDetails()
 
     const input = await screen.findByLabelText('Story points')
     expect(input).toHaveAttribute('min', '0')
     fireEvent.change(input, { target: { value: '0' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Save estimate' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
 
     await waitFor(() => {
-      expect(updateIssueStoryPoints).toHaveBeenCalledWith('issue-1', 0)
+      expect(updateIssue).toHaveBeenCalledWith('issue-1', expect.objectContaining({
+        story_points: 0,
+      }))
     })
   })
 })
