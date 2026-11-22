@@ -4,11 +4,20 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { ApiError } from '../../api/ApiError'
 import { createIssue, getIssue, updateIssue } from '../../api/issues'
+import { getProjectMembers } from '../../api/projects'
+import { getUsersByIds } from '../../api/users'
 import { IssueDetailPage } from './IssueDetailPage'
 import { CreateIssuePage, EditIssuePage } from './IssueFormPage'
 import { issueFixture } from './issueFixture'
 
 afterEach(cleanup)
+
+vi.mock('../../api/projects', () => ({ getProjectMembers: vi.fn() }))
+vi.mock('../../api/users', () => ({ getUsersByIds: vi.fn() }))
+
+const active = { id: 'active-id', username: 'ada', display_name: 'Ada Lovelace' }
+const inactive = { id: 'inactive-id', display_name: 'Deleted/Disabled user' }
+
 
 vi.mock('../../api/issues', async (importOriginal) => ({
   ...await importOriginal<typeof import('../../api/issues')>(),
@@ -33,13 +42,19 @@ function renderForm(path: string) {
   return client
 }
 
-beforeEach(() => vi.resetAllMocks())
+beforeEach(() => {
+  vi.resetAllMocks()
+  vi.mocked(getProjectMembers).mockResolvedValue([active, inactive].map(({ id }) => ({
+    id, project_id: 'project-id', user_id: id, role: 'member', added_at: '',
+  })))
+  vi.mocked(getUsersByIds).mockResolvedValue([active, inactive, { id: 'outsider-id', username: 'outsider' }])
+})
 
 it('validates dates, displays structured API validation, and creates an issue with backend defaults', async () => {
   vi.mocked(getIssue).mockResolvedValue(issueFixture)
   vi.mocked(createIssue)
     .mockRejectedValueOnce(new ApiError(422, 'VALIDATION_ERROR', 'Request validation failed', {
-      errors: [{ field: 'body.assignee_id', message: 'Enter a valid UUID.' }],
+      errors: [{ field: 'body.assignee_id', message: 'Assignee is inactive.' }],
     }))
     .mockResolvedValue({ ...issueFixture, number: 21 })
   renderForm('/projects/project-id/issues/new')
@@ -58,12 +73,15 @@ it('validates dates, displays structured API validation, and creates an issue wi
   expect(createIssue).not.toHaveBeenCalled()
 
   fireEvent.change(due, { target: { value: '2026-11-24' } })
-  const assignee = screen.getByLabelText('Assignee user ID')
-  fireEvent.change(assignee, { target: { value: 'invalid' } })
+  const assignee = screen.getByRole('searchbox', { name: 'Assignee' })
+  fireEvent.focus(assignee)
+  fireEvent.change(assignee, { target: { value: 'LOVELACE' } })
+  fireEvent.click(await screen.findByRole('button', { name: 'Ada Lovelace (@ada)' }))
   fireEvent.click(submit)
-  expect(await screen.findByRole('alert')).toHaveTextContent('assignee id: Enter a valid UUID.')
+  expect(await screen.findByRole('alert')).toHaveTextContent('assignee id: Assignee is inactive.')
   expect(title).toHaveValue('Fix login')
-  fireEvent.change(assignee, { target: { value: '' } })
+  expect(createIssue).toHaveBeenLastCalledWith(expect.objectContaining({ assignee_id: active.id }))
+  fireEvent.click(screen.getByRole('button', { name: 'Clear assignee' }))
   fireEvent.click(submit)
 
   expect(await screen.findByRole('heading', { name: 'Fix login' })).toBeInTheDocument()
@@ -107,4 +125,37 @@ it('returns to the detail without writing when the edit form is unchanged', asyn
   fireEvent.click(await screen.findByRole('button', { name: 'Save changes' }))
   expect(await screen.findByRole('heading', { name: 'Fix login' })).toBeInTheDocument()
   expect(updateIssue).not.toHaveBeenCalled()
+})
+
+
+it('shows only active project members and searches case-insensitively by username', async () => {
+  renderForm('/projects/project-id/issues/new')
+  const input = screen.getByRole('searchbox', { name: 'Assignee' })
+  fireEvent.focus(input)
+  expect(await screen.findByRole('button', { name: 'Ada Lovelace (@ada)' })).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: /outsider|disabled/i })).toBeNull()
+  fireEvent.change(input, { target: { value: 'ADA' } })
+  expect(screen.getByRole('button', { name: 'Ada Lovelace (@ada)' })).toBeInTheDocument()
+  fireEvent.change(input, { target: { value: 'missing' } })
+  expect(screen.getByText('No matching project members.')).toBeInTheDocument()
+})
+
+it('reports roster lookup failure', async () => {
+  vi.mocked(getProjectMembers).mockRejectedValue(new Error('offline'))
+  renderForm('/projects/project-id/issues/new')
+  fireEvent.focus(screen.getByRole('searchbox', { name: 'Assignee' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('Unable to load project members.')
+})
+
+it('displays an existing assignee and supports clearing it', async () => {
+  vi.mocked(getIssue).mockResolvedValue({ ...issueFixture, assignee_id: active.id })
+  vi.mocked(updateIssue).mockResolvedValue(issueFixture)
+  renderForm('/issues/issue-id/edit')
+  const input = await screen.findByRole('searchbox', { name: 'Assignee' })
+  await within(input.parentElement!).findByRole('button', { name: 'Clear assignee' })
+  await screen.findByDisplayValue('Ada Lovelace (@ada)')
+  fireEvent.click(screen.getByRole('button', { name: 'Clear assignee' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+  await screen.findByRole('heading', { name: 'Fix login' })
+  expect(updateIssue).toHaveBeenCalledWith('issue-id', { assignee_id: null })
 })

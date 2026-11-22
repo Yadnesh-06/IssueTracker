@@ -9,6 +9,7 @@ import {
 import type { Project } from '../../api/projects'
 import { ProjectMark } from '../../components/ProjectMark'
 import { WorkError } from '../../components/WorkError'
+import { IssueAssignee } from './IssueAssignee'
 import { issueDetailQuery } from './issueDetailQuery'
 
 function projectIssuesPath(projectId: string) {
@@ -29,12 +30,12 @@ function IssueForm({ projectId, issue, listPath }: { projectId: string; issue?: 
     description: (issue?.description ?? '').replace(/\r\n?/g, '\n'),
     priority: issue?.priority ?? 'none',
     status: issue?.status ?? 'todo',
-    assignee_id: issue?.assignee_id ?? '',
     labels: (issue?.labels.join('\n') ?? '').replace(/\r\n?/g, '\n'),
     story_points: issue?.story_points ?? '',
     start_date: issue?.start_date ?? '',
     due_date: issue?.due_date ?? '',
   }))
+  const [assignee, setAssignee] = useState<string | null>(issue?.assignee_id ?? null)
   const [validation, setValidation] = useState<{ field: 'title' | 'dates'; message: string }>()
   const mutation = useMutation({
     mutationFn: async (changes: IssuePatch & { parent_id?: string }) => {
@@ -97,8 +98,7 @@ function IssueForm({ projectId, issue, listPath }: { projectId: string; issue?: 
     if (priority !== initial.priority) changes.priority = priority
     const description = value('description')
     if (description !== initial.description) changes.description = description || null
-    const assignee = value('assignee_id').trim()
-    if (assignee !== initial.assignee_id) changes.assignee_id = assignee || null
+    if (assignee !== (issue?.assignee_id ?? null)) changes.assignee_id = assignee
     const labels = value('labels')
     if (labels !== initial.labels) {
       changes.labels = labels.split('\n').map((label) => label.trim()).filter(Boolean)
@@ -160,7 +160,7 @@ function IssueForm({ projectId, issue, listPath }: { projectId: string; issue?: 
               <label>Type<select name="type" defaultValue={initial.type}>{options(issueTypes)}</select></label>
               {issue && <label>Status<select name="status" defaultValue={initial.status}>{options(issueStatuses)}</select></label>}
               <label>Priority<select name="priority" defaultValue={initial.priority}>{options(issuePriorities)}</select></label>
-              <label>Assignee user ID<input name="assignee_id" defaultValue={initial.assignee_id} /></label>
+              <IssueAssignee projectId={projectId} value={assignee} onChange={setAssignee} />
               {!issue && <label>Parent issue ID<input name="parent_id" /></label>}
               <label>Story points<input name="story_points" type="number" min="0" max="9999.9" step="any" defaultValue={initial.story_points} /></label>
               <label>Start date

@@ -16,7 +16,7 @@ import { WorkError } from '../../components/WorkError'
 import { ProjectWorkspace } from './ProjectWorkspace'
 import { useProject } from './useProject'
 
-function userLabel(user: { display_name?: string | null; username?: string }) {
+function userLabel(user: { display_name?: string | null; username?: string | null }) {
   return user.display_name && user.username && user.display_name !== user.username
     ? `${user.display_name} (@${user.username})`
     : user.display_name || user.username || 'Unavailable account'

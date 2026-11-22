@@ -2,9 +2,9 @@ import { apiFetch } from './client'
 
 export interface UserSummary {
   id: string
-  username?: string
-  display_name?: string
-  status: string
+  username?: string | null
+  display_name?: string | null
+  status?: string
 }
 
 interface UserBatchResponse {
