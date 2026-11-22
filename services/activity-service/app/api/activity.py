@@ -2,7 +2,7 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 from common.auth import CurrentUser, get_current_user
-from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, status
 
 from app.core.database import SessionLocal
 from app.schemas import (
@@ -18,7 +18,13 @@ from app.services.comment_service import (
     CommentNotOwnedError,
     create_comment,
     delete_comment,
+    publish_comment_added_best_effort,
     update_comment,
+)
+from app.services.issue_client import (
+    IssueNotFoundError,
+    IssueServiceUnavailableError,
+    validate_issue,
 )
 from app.services.participant_service import list_issue_participants
 from app.services.worklog_service import create_worklog
@@ -87,19 +93,49 @@ def get_issue_activity(
 )
 def add_issue_comment(
     issue_id: UUID,
-    data: CommentWrite,
+    payload: CommentWrite,
     current_user: Annotated[CurrentUser, Depends(get_current_user)],
+    authorization: Annotated[str, Header()],
 ):
     if SessionLocal is None:
-        raise HTTPException(status_code=503, detail="Database is unavailable")
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "code": "SERVICE_UNAVAILABLE",
+                "message": "Database is unavailable",
+            },
+        )
+
+    try:
+        validate_issue(issue_id, authorization)
+    except IssueNotFoundError as exc:
+        raise HTTPException(
+            status_code=404,
+            detail={
+                "code": "ISSUE_NOT_FOUND",
+                "message": "Issue not found",
+            },
+        ) from exc
+    except IssueServiceUnavailableError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "code": "ISSUE_SERVICE_UNAVAILABLE",
+                "message": "Unable to validate issue",
+            },
+        ) from exc
 
     with SessionLocal() as session:
-        return create_comment(
+        comment = create_comment(
             session,
             issue_id=issue_id,
             actor_id=current_user.id,
-            body=data.body,
+            body=payload.body,
         )
+
+    publish_comment_added_best_effort(comment)
+
+    return comment
 
 
 @router.patch(
