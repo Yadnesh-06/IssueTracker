@@ -513,6 +513,36 @@ body {
   font-size: 0.75rem;
 }
 
+.issue-date-form fieldset {
+  display: grid;
+  gap: 0.55rem;
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+
+.issue-date-form legend {
+  margin-bottom: 0.55rem;
+  color: #59647a;
+  font-size: 0.78rem;
+  font-weight: 650;
+}
+
+.issue-date-controls input {
+  width: auto;
+  min-width: 9rem;
+}
+
+.issue-date-controls label {
+  color: #59647a;
+  font-size: 0.75rem;
+}
+
+.issue-date-help {
+  color: #7a8499;
+  font-size: 0.75rem;
+}
+
 .issue-detail-description {
   margin-top: 2rem;
   border-top: 1px solid #edf0f5;

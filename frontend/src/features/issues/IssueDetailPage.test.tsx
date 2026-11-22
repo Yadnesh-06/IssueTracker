@@ -1,15 +1,16 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { getIssueDetails, updateIssueStoryPoints } from '../../api/issues'
+import { getIssueDetails, updateIssueDates, updateIssueStoryPoints } from '../../api/issues'
 import type { IssueDetail } from '../../api/issues'
 import { IssueDetailPage } from './IssueDetailPage'
 
 vi.mock('../../api/issues', () => ({
   createIssue: vi.fn(),
   getIssueDetails: vi.fn(),
+  updateIssueDates: vi.fn(),
   updateIssueStoryPoints: vi.fn(),
 }))
 vi.mock('../../components/NotificationBell', () => ({ NotificationBell: () => null }))
@@ -57,9 +58,12 @@ function renderIssueDetails() {
 }
 
 describe('IssueDetailPage story points', () => {
+  afterEach(() => cleanup())
+
   beforeEach(() => {
     vi.clearAllMocks()
     vi.mocked(getIssueDetails).mockResolvedValue(issue)
+    vi.mocked(updateIssueDates).mockImplementation(async (_issueId, dates) => ({ ...issue, ...dates }))
     vi.mocked(updateIssueStoryPoints).mockResolvedValue({ ...issue, story_points: 0 })
   })
 
@@ -74,5 +78,31 @@ describe('IssueDetailPage story points', () => {
     await waitFor(() => {
       expect(updateIssueStoryPoints).toHaveBeenCalledWith('issue-1', 0)
     })
+  })
+
+  it('saves both issue dates together', async () => {
+    renderIssueDetails()
+
+    fireEvent.change(await screen.findByLabelText('Start date'), { target: { value: '2026-03-01' } })
+    fireEvent.change(screen.getByLabelText('Due date'), { target: { value: '2026-03-14' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save dates' }))
+
+    await waitFor(() => {
+      expect(updateIssueDates).toHaveBeenCalledWith('issue-1', {
+        start_date: '2026-03-01',
+        due_date: '2026-03-14',
+      })
+    })
+  })
+
+  it('rejects a start date after the due date before saving', async () => {
+    renderIssueDetails()
+
+    fireEvent.change(await screen.findByLabelText('Start date'), { target: { value: '2026-03-15' } })
+    fireEvent.change(screen.getByLabelText('Due date'), { target: { value: '2026-03-14' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save dates' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Start date cannot be after the due date.')
+    expect(updateIssueDates).not.toHaveBeenCalled()
   })
 })

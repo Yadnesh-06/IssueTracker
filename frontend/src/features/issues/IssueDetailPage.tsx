@@ -5,6 +5,7 @@ import { useState, type FormEvent } from 'react'
 import {
   createIssue,
   getIssueDetails,
+  updateIssueDates,
   updateIssueStoryPoints,
   type IssuePriority,
   type IssueStatus,
@@ -48,6 +49,8 @@ export function IssueDetailPage() {
   const [createError, setCreateError] = useState<string | null>(null)
   const [storyPointsDraft, setStoryPointsDraft] = useState<{ issueId: string; value: string } | null>(null)
   const [storyPointsError, setStoryPointsError] = useState<string | null>(null)
+  const [dateDraft, setDateDraft] = useState<{ issueId: string; startDate: string; dueDate: string } | null>(null)
+  const [dateError, setDateError] = useState<string | null>(null)
   const assigneeResults = useUsers(assigneeSearch)
   const issueQuery = useQuery({
     queryKey: ['issue', issueId],
@@ -58,6 +61,12 @@ export function IssueDetailPage() {
   const storyPointsInput = issue && storyPointsDraft?.issueId === issue.id
     ? storyPointsDraft.value
     : issue?.story_points == null ? '' : String(issue.story_points)
+  const startDateInput = issue && dateDraft?.issueId === issue.id
+    ? dateDraft.startDate
+    : issue?.start_date ?? ''
+  const dueDateInput = issue && dateDraft?.issueId === issue.id
+    ? dateDraft.dueDate
+    : issue?.due_date ?? ''
   const assignees = useAssigneeNames([
     ...(issue?.assignee_id ? [issue.assignee_id] : []),
     ...(issue?.subtasks.flatMap((subtask) => subtask.assignee_id ? [subtask.assignee_id] : []) ?? []),
@@ -105,6 +114,26 @@ export function IssueDetailPage() {
     },
     onError: () => setStoryPointsError('Story points could not be saved. Please try again.'),
   })
+  const updateIssueDatesMutation = useMutation({
+    mutationFn: () => updateIssueDates(issue!.id, {
+      start_date: startDateInput || null,
+      due_date: dueDateInput || null,
+    }),
+    onSuccess: async (updatedIssue) => {
+      setDateDraft({
+        issueId: updatedIssue.id,
+        startDate: updatedIssue.start_date ?? '',
+        dueDate: updatedIssue.due_date ?? '',
+      })
+      setDateError(null)
+      refreshIssueActivityAfterIssueUpdate(queryClient, issue!.id)
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['issue', issueId] }),
+        queryClient.invalidateQueries({ queryKey: ['issues', { project: issue!.project_id }] }),
+      ])
+    },
+    onError: () => setDateError('Issue dates could not be saved. Please try again.'),
+  })
 
   if (issueQuery.isPending) {
     return <main className="workspace-page"><p className="workspace-state" role="status">Loading issue…</p></main>
@@ -124,6 +153,16 @@ export function IssueDetailPage() {
     if (!event.currentTarget.reportValidity()) return
     setStoryPointsError(null)
     updateStoryPointsMutation.mutate()
+  }
+
+  function submitIssueDates(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (startDateInput && dueDateInput && startDateInput > dueDateInput) {
+      setDateError('Start date cannot be after the due date.')
+      return
+    }
+    setDateError(null)
+    updateIssueDatesMutation.mutate()
   }
 
   return (
@@ -179,6 +218,47 @@ export function IssueDetailPage() {
               </button>
             </div>
             {storyPointsError && <p className="workspace-inline-error" role="alert">{storyPointsError}</p>}
+          </form>
+          <form className="story-points-form issue-date-form" onSubmit={submitIssueDates}>
+            <fieldset>
+              <legend>Issue dates</legend>
+              <div className="story-points-controls issue-date-controls">
+                <label htmlFor="issue-start-date">Start date</label>
+                <input
+                  id="issue-start-date"
+                  type="date"
+                  value={startDateInput}
+                  onChange={(event) => setDateDraft({
+                    issueId: issue.id,
+                    startDate: event.target.value,
+                    dueDate: dueDateInput,
+                  })}
+                />
+                <label htmlFor="issue-due-date">Due date</label>
+                <input
+                  id="issue-due-date"
+                  type="date"
+                  value={dueDateInput}
+                  onChange={(event) => setDateDraft({
+                    issueId: issue.id,
+                    startDate: startDateInput,
+                    dueDate: event.target.value,
+                  })}
+                />
+              </div>
+            </fieldset>
+            <span className="issue-date-help">Leave a date blank to clear it.</span>
+            {dateError && <p className="workspace-inline-error" role="alert">{dateError}</p>}
+            <button
+              className="timeline-submit-button"
+              type="submit"
+              disabled={updateIssueDatesMutation.isPending || (
+                startDateInput === (issue.start_date ?? '')
+                && dueDateInput === (issue.due_date ?? '')
+              )}
+            >
+              {updateIssueDatesMutation.isPending ? 'Saving…' : 'Save dates'}
+            </button>
           </form>
           <div className="issue-detail-description">
             <h2>Description</h2>

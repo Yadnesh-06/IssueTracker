@@ -95,6 +95,16 @@ export function updateIssueStoryPoints(
   })
 }
 
+export function updateIssueDates(
+  issueId: string,
+  dates: { start_date: string | null; due_date: string | null },
+): Promise<IssueDetail> {
+  return apiFetch<IssueDetail>(`/api/issues/${issueId}`, {
+    method: 'PATCH',
+    body: JSON.stringify(dates),
+  })
+}
+
 export function getIssueDetails(issueId: string): Promise<IssueDetail> {
   return apiFetch<IssueDetail>(`/api/issues/${issueId}`)
 }
