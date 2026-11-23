@@ -44,6 +44,10 @@ def handle_comment_notification_event(
         UUID(user_id)
         for user_id in raw_mentions
     }
+    raw_project_members = payload.get("project_member_ids", [])
+    if not isinstance(raw_project_members, list):
+        raise TypeError("project_member_ids must be a list")
+    project_member_ids = {UUID(user_id) for user_id in raw_project_members}
 
     # US-042 watchers + US-043 active recipient filtering.
     recipient_ids = select_notification_recipients(
@@ -51,6 +55,7 @@ def handle_comment_notification_event(
         issue_id=issue_id,
         actor_id=actor_id,
         mentioned_user_ids=mentioned_user_ids,
+        additional_user_ids=project_member_ids,
     )
 
     for recipient_id in recipient_ids:

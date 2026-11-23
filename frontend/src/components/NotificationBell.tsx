@@ -14,6 +14,10 @@ import {
 } from '../api/notifications'
 import { WatchControl } from './WatchControl'
 
+const NOTIFICATION_REFRESH_MS = 5_000
+const NOTIFICATION_LIST_KEY = ['notifications', 'list']
+const NOTIFICATION_COUNT_KEY = ['notifications', 'unread-count']
+
 function getNotificationMessage(
   notification: Notification,
 ): string {
@@ -40,25 +44,52 @@ export function NotificationBell() {
   const queryClient = useQueryClient()
 
   const countQuery = useQuery({
-    queryKey: ['notifications', 'unread-count'],
+    queryKey: NOTIFICATION_COUNT_KEY,
     queryFn: getUnreadCount,
+    refetchInterval: NOTIFICATION_REFRESH_MS,
+    refetchIntervalInBackground: false,
   })
 
   const notificationsQuery = useQuery({
-    queryKey: ['notifications', 'list'],
-    queryFn: getNotifications,
+    queryKey: NOTIFICATION_LIST_KEY,
+    queryFn: async () => (await getNotifications()).filter((notification) => !notification.read_at),
     enabled: isOpen,
+    refetchInterval: isOpen ? NOTIFICATION_REFRESH_MS : false,
+    refetchIntervalInBackground: false,
   })
 
   const readMutation = useMutation({
     mutationFn: markNotificationRead,
+    onMutate: async (notificationId) => {
+      await Promise.all([
+        queryClient.cancelQueries({ queryKey: NOTIFICATION_LIST_KEY }),
+        queryClient.cancelQueries({ queryKey: NOTIFICATION_COUNT_KEY }),
+      ])
+      const previousNotifications = queryClient.getQueryData<Notification[]>(NOTIFICATION_LIST_KEY)
+      const previousCount = queryClient.getQueryData<{ unread_count: number }>(NOTIFICATION_COUNT_KEY)
+      queryClient.setQueryData<Notification[]>(NOTIFICATION_LIST_KEY, (current) =>
+        current?.filter((notification) => notification.id !== notificationId),
+      )
+      queryClient.setQueryData<{ unread_count: number }>(NOTIFICATION_COUNT_KEY, (current) =>
+        current ? { unread_count: Math.max(0, current.unread_count - 1) } : current,
+      )
+      return { previousNotifications, previousCount }
+    },
+    onError: (_error, _notificationId, context) => {
+      if (context?.previousNotifications) {
+        queryClient.setQueryData(NOTIFICATION_LIST_KEY, context.previousNotifications)
+      }
+      if (context?.previousCount) {
+        queryClient.setQueryData(NOTIFICATION_COUNT_KEY, context.previousCount)
+      }
+    },
     onSuccess: async () => {
       await Promise.all([
         queryClient.invalidateQueries({
-          queryKey: ['notifications', 'list'],
+          queryKey: NOTIFICATION_LIST_KEY,
         }),
         queryClient.invalidateQueries({
-          queryKey: ['notifications', 'unread-count'],
+          queryKey: NOTIFICATION_COUNT_KEY,
         }),
       ])
     },
@@ -82,7 +113,7 @@ export function NotificationBell() {
 
         {unreadCount > 0 && (
           <span className="notification-count">
-            {unreadCount}
+            <span aria-live="polite" aria-label={`${unreadCount} unread notifications`}>{unreadCount}</span>
           </span>
         )}
       </button>

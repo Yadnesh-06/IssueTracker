@@ -61,3 +61,29 @@ it('makes the account profile clickable from the header', () => {
 
   expect(screen.getByRole('link', { name: 'developer profile' })).toHaveAttribute('href', '/profile')
 })
+
+it.each([
+  '/projects/project/backlog',
+  '/projects/project/board',
+  '/projects/project/members',
+])('keeps account and logout controls in the shared header at %s', async (path) => {
+  vi.mocked(listProjects).mockResolvedValue([])
+  const router = createMemoryRouter([{
+    element: <WorkLayout />,
+    children: [
+      { path: '/projects/:projectId/backlog', element: <ScopedPage /> },
+      { path: '/projects/:projectId/board', element: <ScopedPage /> },
+      { path: '/projects/:projectId/members', element: <ScopedPage /> },
+    ],
+  }], { initialEntries: [path] })
+
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  )
+
+  expect(await screen.findByRole('link', { name: 'developer profile' })).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Logout' })).toBeVisible()
+  expect(screen.getByText('D')).toBeInTheDocument()
+})

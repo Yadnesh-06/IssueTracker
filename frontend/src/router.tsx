@@ -50,15 +50,15 @@ export const routes: RouteObject[] = [
   {
     element: <ProtectedRoute />,
     children: [
-      { path: '/projects/:projectId/backlog', element: <BacklogPage /> },
-      { path: '/projects/:projectId/board', element: <BoardPage /> },
-      { path: '/projects/:projectId/members', element: <MembersPage /> },
       {
         element: <WorkLayout />,
         children: [
           { path: '/profile', element: <ProfilePage /> },
           { path: '/projects', element: <ProjectsPage /> },
           { path: '/issues', element: <IssueListPage /> },
+          { path: '/projects/:projectId/backlog', element: <BacklogPage /> },
+          { path: '/projects/:projectId/board', element: <BoardPage /> },
+          { path: '/projects/:projectId/members', element: <MembersPage /> },
           { path: '/backlog', element: <PlanningRoute view="backlog" /> },
           { path: '/board', element: <PlanningRoute view="board" /> },
           { path: '/issues/:issueId', element: <IssueDetailPage /> },

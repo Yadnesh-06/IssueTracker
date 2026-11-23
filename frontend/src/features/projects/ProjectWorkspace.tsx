@@ -2,7 +2,6 @@ import type { ReactNode } from 'react'
 import { Link, NavLink } from 'react-router-dom'
 
 import type { Project } from '../../api/projects'
-import { NotificationBell } from '../../components/NotificationBell'
 
 interface ProjectWorkspaceProps {
   project: Project
@@ -12,17 +11,7 @@ interface ProjectWorkspaceProps {
 
 export function ProjectWorkspace({ project, view, children }: ProjectWorkspaceProps) {
   return (
-    <main className="workspace-page">
-      <header className="workspace-topbar">
-        <Link className="workspace-brand" to="/projects" aria-label="TeamIssueTracker projects">
-          <span className="workspace-brand-mark">T</span>
-          <span>TeamIssueTracker</span>
-        </Link>
-        <div className="workspace-topbar-actions">
-          <NotificationBell />
-        </div>
-      </header>
-
+    <div className="workspace-page">
       <div className="workspace-content workspace-project-content">
         <div className="project-breadcrumbs">
           <Link to="/projects">Projects</Link>
@@ -63,6 +52,6 @@ export function ProjectWorkspace({ project, view, children }: ProjectWorkspacePr
         </div>
         {children}
       </div>
-    </main>
+    </div>
   )
 }

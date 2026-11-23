@@ -62,6 +62,13 @@
             "type": "string",
             "format": "uuid"
           }
+        },
+        "project_member_ids": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          }
         }
       },
       "additionalProperties": true

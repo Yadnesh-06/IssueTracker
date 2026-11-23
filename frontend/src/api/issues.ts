@@ -36,7 +36,10 @@ type EditableIssueFields = Omit<IssueFields, 'description' | 'priority'> & {
 export type IssueCreate = Pick<EditableIssueFields, 'type' | 'title' | 'description' | 'priority'> &
   Partial<EditableIssueFields> & { project_id: string; parent_id?: string | null }
 
-export type IssuePatch = Partial<EditableIssueFields & { status: keyof typeof issueStatuses }>
+export type IssuePatch = Partial<EditableIssueFields & {
+  status: keyof typeof issueStatuses
+  sprint_id: string | null
+}>
 
 export interface IssueResponse extends IssueFields {
   id: string

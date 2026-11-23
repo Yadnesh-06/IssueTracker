@@ -10,7 +10,7 @@ import {
   updateIssueComment,
   type ActivityEntry,
 } from '../../api/activity'
-import { getUsersByIds, type UserSummary } from '../../api/users'
+import { getUsersByIds, searchUsers, type UserSummary } from '../../api/users'
 import { ApiError } from '../../api/ApiError'
 import { ActivityTimeline } from './ActivityTimeline'
 
@@ -22,7 +22,7 @@ vi.mock('../../api/activity', () => ({
   updateIssueComment: vi.fn(),
 }))
 
-vi.mock('../../api/users', () => ({ getUsersByIds: vi.fn() }))
+vi.mock('../../api/users', () => ({ getUsersByIds: vi.fn(), searchUsers: vi.fn() }))
 
 const { currentUser } = vi.hoisted(() => ({
   currentUser: {
@@ -76,7 +76,7 @@ const worklogEntry: ActivityEntry = {
 
 const users: UserSummary[] = [
   { id: 'user-a', display_name: 'Ada Lovelace', username: 'ada' },
-  { id: 'user-b', username: 'grace' },
+  { id: 'user-b', username: 'grace', profile_picture_url: 'https://images.example/grace.png' },
   { id: 'user-c', username: 'alan' },
 ]
 
@@ -113,6 +113,7 @@ describe('ActivityTimeline', () => {
     vi.mocked(getUsersByIds).mockImplementation(async (ids) =>
       users.filter((user) => ids.includes(user.id)),
     )
+    vi.mocked(searchUsers).mockResolvedValue([{ id: 'user-c', username: 'alan', display_name: 'Alan', profile_picture_url: 'https://images.example/alan.png' }])
     vi.mocked(createIssueComment).mockResolvedValue(ownComment)
     vi.mocked(updateIssueComment).mockResolvedValue({ ...ownComment, body: 'Updated' })
     vi.mocked(deleteIssueComment).mockResolvedValue(undefined)
@@ -126,12 +127,13 @@ describe('ActivityTimeline', () => {
     expect(screen.getByText('A teammate comment')).toBeInTheDocument()
     const [history, owner, other, worklog] = screen.getAllByRole('article').map((entry) => within(entry))
     expect(await history.findByText('grace')).toBeInTheDocument()
-    expect(history.getByText('G')).toHaveAttribute('aria-hidden', 'true')
+    expect(history.getByAltText('')).toHaveAttribute('src', 'https://images.example/grace.png')
     expect(owner.getByText('Ada Lovelace')).toBeInTheDocument()
     expect(owner.getByText('AL')).toBeInTheDocument()
     expect(owner.getByRole('button', { name: 'Edit' })).toBeInTheDocument()
     expect(owner.getByRole('button', { name: 'Delete' })).toBeInTheDocument()
     expect(other.getByText('grace')).toBeInTheDocument()
+    expect(other.getByAltText('')).toHaveAttribute('src', 'https://images.example/grace.png')
     expect(other.queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument()
     expect(other.queryByRole('button', { name: 'Delete' })).not.toBeInTheDocument()
     expect(worklog.getByText('grace')).toBeInTheDocument()
@@ -152,6 +154,24 @@ describe('ActivityTimeline', () => {
     expect(avatar).toHaveAttribute('src', '/profile/ada.png')
     fireEvent.error(avatar)
     expect(owner.getByText('AL')).toBeInTheDocument()
+  })
+
+  it('refreshes other users avatars while the activity timeline stays open', async () => {
+    vi.useFakeTimers()
+    vi.mocked(getUsersByIds)
+      .mockImplementationOnce(async (ids) => users
+        .filter((identity) => ids.includes(identity.id))
+        .map(({ profile_picture_url: _picture, ...identity }) => identity))
+      .mockImplementation(async (ids) => users.filter((identity) => ids.includes(identity.id)))
+    renderTimeline()
+    await advance(50)
+    expect(within(screen.getAllByRole('article')[0]).queryByAltText('')).not.toBeInTheDocument()
+
+    await advance(60_000)
+
+    const history = within(screen.getAllByRole('article')[0])
+    expect(getUsersByIds).toHaveBeenCalledTimes(2)
+    expect(history.getByAltText('')).toHaveAttribute('src', 'https://images.example/grace.png')
   })
 
   it('preserves masked labels and keeps entries for missing users visible', async () => {
@@ -217,6 +237,36 @@ describe('ActivityTimeline', () => {
     await waitFor(() => expect(card.queryByLabelText('Edit comment')).not.toBeInTheDocument())
     expect(textarea).toHaveValue('An independent draft')
     expect(screen.getByText('A teammate comment')).toBeInTheDocument()
+  })
+
+  it('inserts readable mention handles and stores the agreed UUID token', async () => {
+    const mentionedUserId = '424924e2-cef9-4fa8-8e4e-072c7a36a29a'
+    const storedComment = {
+      ...ownComment,
+      body: `@[${mentionedUserId}]`,
+      data: { mentioned_user_ids: [mentionedUserId] },
+    }
+    vi.mocked(getIssueActivity)
+      .mockResolvedValueOnce({ items: [], next_cursor: null })
+      .mockResolvedValue({ items: [storedComment], next_cursor: null })
+    vi.mocked(getIssueParticipants).mockResolvedValue({ participants: [] })
+    vi.mocked(getUsersByIds).mockImplementation(async (ids) => [
+      ...users.filter((user) => ids.includes(user.id)),
+      ...(ids.includes(mentionedUserId) ? [{ id: mentionedUserId, username: 'alan' }] : []),
+    ])
+    vi.mocked(searchUsers).mockResolvedValue([{ id: mentionedUserId, username: 'alan', display_name: 'Alan', profile_picture_url: 'https://images.example/alan.png' }])
+    vi.mocked(createIssueComment).mockResolvedValue(storedComment)
+    renderTimeline()
+    const input = await screen.findByLabelText('Add a comment')
+    fireEvent.change(input, { target: { value: '@al' } })
+    const suggestion = await screen.findByRole('option')
+    expect(within(suggestion).getByAltText('')).toHaveAttribute('src', 'https://images.example/alan.png')
+    fireEvent.click(suggestion)
+    expect(input).toHaveValue('@alan')
+    fireEvent.click(screen.getByRole('button', { name: 'Comment' }))
+    await waitFor(() => expect(createIssueComment).toHaveBeenCalledWith('issue-1', `@[${mentionedUserId}]`))
+    expect(await screen.findByText('@alan')).toBeInTheDocument()
+    expect(screen.queryByText(mentionedUserId)).not.toBeInTheDocument()
   })
 
   it('rejects blank edits and cancels without saving', async () => {

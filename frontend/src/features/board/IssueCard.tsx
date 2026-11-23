@@ -1,4 +1,5 @@
 import { Link } from 'react-router-dom'
+import type { DraggableSyntheticListeners } from '@dnd-kit/core'
 import type { IssueListItem } from '../../api/issues'
 import type { IssueStatus } from '../../api/issues'
 
@@ -20,6 +21,9 @@ interface IssueCardProps {
   moveDownDisabled?: boolean
   isMoving?: boolean
   dragHandle?: React.ReactNode
+  dragRef?: (element: HTMLElement | null) => void
+  dragListeners?: DraggableSyntheticListeners
+  isDragging?: boolean
 }
 
 export function IssueCard({
@@ -33,6 +37,9 @@ export function IssueCard({
   moveDownDisabled = false,
   isMoving = false,
   dragHandle,
+  dragRef,
+  dragListeners,
+  isDragging = false,
 }: IssueCardProps) {
   const typeLabel = issue.type === 'bug' ? 'Bug' : issue.type === 'story' ? 'Story' : 'Task'
   const initials = assigneeName
@@ -43,7 +50,12 @@ export function IssueCard({
     .join('')
 
   return (
-    <article className={compact ? 'issue-card issue-card-compact' : 'issue-card'}>
+    <article ref={dragRef}
+      className={`${compact ? 'issue-card issue-card-compact' : 'issue-card'}${dragListeners ? ' issue-card-draggable' : ''}${isDragging ? ' issue-card-dragging' : ''}`}
+      {...dragListeners}
+      tabIndex={dragListeners ? 0 : undefined}
+      aria-roledescription={dragListeners ? 'draggable issue' : undefined}
+      aria-label={dragListeners ? `Draggable issue ${issue.key}: ${issue.title}` : undefined}>
       <div className="issue-card-topline">
         <Link className="issue-key issue-card-link" to={`/issues/${issue.id}`}>{issue.key}</Link>
         <span className={`issue-type issue-type-${issue.type}`}>{typeLabel}</span>

@@ -113,11 +113,13 @@ def test_update_missing_comment_raises_not_found():
 
 
 def test_publish_comment_added_publishes_event():
+    project_member_id = uuid4()
     comment = SimpleNamespace(
         id=COMMENT_ID,
         issue_id=uuid4(),
         actor_id=uuid4(),
         body="A comment",
+        data={"mentioned_user_ids": ["33333333-3333-4333-8333-333333333333"]},
     )
     connection = MagicMock()
     channel = connection.channel.return_value
@@ -130,7 +132,7 @@ def test_publish_comment_added_publishes_event():
             return_value=connection,
         ),
     ):
-        comment_service.publish_comment_added(comment, "TEST-1")
+        comment_service.publish_comment_added(comment, "TEST-1", [str(project_member_id)])
 
     channel.exchange_declare.assert_called_once_with(
         exchange="tracker.events",
@@ -158,6 +160,8 @@ def test_publish_comment_added_publishes_event():
         "comment_id": str(comment.id),
         "key": "TEST-1",
         "body": comment.body,
+        "mentioned_user_ids": comment.data["mentioned_user_ids"],
+        "project_member_ids": [str(project_member_id)],
     }
     assert args["properties"].message_id == event["event_id"]
     for required in ("author_id", "key"):

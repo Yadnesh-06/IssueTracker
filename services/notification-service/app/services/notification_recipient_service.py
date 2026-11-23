@@ -13,6 +13,7 @@ def select_notification_recipients(
     actor_id: UUID,
     mentioned_user_ids: set[UUID] | None = None,
     include_watchers: bool = True,
+    additional_user_ids: set[UUID] | None = None,
 ) -> list[UUID]:
     """Return active recipients, excluding the actor and duplicates."""
 
@@ -24,6 +25,7 @@ def select_notification_recipients(
         )
 
     recipient_ids.update(mentioned_user_ids or set())
+    recipient_ids.update(additional_user_ids or set())
 
     recipient_ids.discard(actor_id)
 

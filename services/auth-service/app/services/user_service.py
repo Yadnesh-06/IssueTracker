@@ -22,6 +22,7 @@ from app.schemas.user import (
 from app.services.storage_service import (
     StorageOperationError,
     delete_profile_picture,
+    generate_profile_picture_url,
     upload_profile_picture,
 )
 
@@ -483,6 +484,10 @@ def search_users(
             id=user.id,
             username=user.username,
             display_name=user.display_name,
+            profile_picture_url=(
+                generate_profile_picture_url(user.profile_picture_key)
+                if user.profile_picture_key else None
+            ),
         )
         for user in users
     ]
@@ -516,6 +521,10 @@ def get_users_by_ids(
                     id=user.id,
                     username=user.username,
                     display_name=user.display_name,
+                    profile_picture_url=(
+                        generate_profile_picture_url(user.profile_picture_key)
+                        if user.profile_picture_key else None
+                    ),
                 )
             )
         else:

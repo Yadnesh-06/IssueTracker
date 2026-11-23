@@ -104,7 +104,11 @@ def delete_comment(
     session.commit()
 
 
-def publish_comment_added(comment: TimelineEntry, issue_key: str) -> None:
+def publish_comment_added(
+    comment: TimelineEntry,
+    issue_key: str,
+    project_member_ids: list[str] | None = None,
+) -> None:
     rabbitmq_url = os.getenv("RABBITMQ_URL")
 
     if not rabbitmq_url:
@@ -118,6 +122,8 @@ def publish_comment_added(comment: TimelineEntry, issue_key: str) -> None:
             "author_id": str(comment.actor_id),
             "key": issue_key,
             "body": comment.body,
+            "mentioned_user_ids": (getattr(comment, "data", None) or {}).get("mentioned_user_ids", []),
+            "project_member_ids": project_member_ids or [],
         },
     )
 
@@ -152,9 +158,13 @@ def publish_comment_added(comment: TimelineEntry, issue_key: str) -> None:
             connection.close()
 
 
-def publish_comment_added_best_effort(comment: TimelineEntry, issue_key: str) -> None:
+def publish_comment_added_best_effort(
+    comment: TimelineEntry,
+    issue_key: str,
+    project_member_ids: list[str] | None = None,
+) -> None:
     try:
-        publish_comment_added(comment, issue_key)
+        publish_comment_added(comment, issue_key, project_member_ids)
     except Exception:
         logger.exception(
             "Failed to publish comment.added event for comment %s",

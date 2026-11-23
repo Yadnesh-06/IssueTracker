@@ -142,6 +142,11 @@ def test_sprint_assignment_and_filters(client, db_session):
     )
     assert patch.status_code == 200
     assert patch.json()["sprint_id"] == sprint_id
+    assert patch.json()["status"] == IssueStatus.TODO.value
+    assert patch.json()["title"] == "Backlog"
+    assert patch.json()["priority"] == "none"
+    db_session.refresh(issue)
+    assert str(issue.sprint_id) == sprint_id
 
     backlog = client.get(
         "/api/issues",

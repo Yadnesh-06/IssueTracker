@@ -20,6 +20,7 @@ import { MarkdownContent } from './MarkdownContent'
 
 const ACTIVITY_REFRESH_MS = 5_000
 const PARTICIPANTS_REFRESH_MS = 30_000
+const IDENTITIES_REFRESH_MS = 60_000
 
 function isAccessDenied(error: unknown): boolean {
   return error instanceof ApiError && [401, 403, 404].includes(error.status)
@@ -54,10 +55,25 @@ function identityLabel(identity?: UserSummary): string {
   return identity?.display_name?.trim() || identity?.username?.trim() || 'Unavailable user'
 }
 
-function CommentInput({ label, body, onChange, disabled, autoFocus }: {
+function encodeMentionHandles(body: string, selectedUsers: UserSummary[], identities?: Map<string, UserSummary>): string {
+  const usersByUsername = new Map([...identities?.values() ?? [], ...selectedUsers].flatMap((candidate) =>
+    candidate.username ? [[candidate.username.toLowerCase(), candidate.id] as const] : []))
+  return body.replace(/(^|\s)@([\w.-]{2,64})(?=$|\s|[.,!?])/g, (token, prefix: string, username: string) => {
+    const userId = usersByUsername.get(username.toLowerCase())
+    return userId ? `${prefix}@[${userId}]` : token
+  })
+}
+
+function displayMentionTokens(body: string, identities: Map<string, UserSummary>): string {
+  return body.replace(/@\[([0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\]/gi,
+    (_token, userId: string) => `@${identities.get(userId)?.username || identityLabel(identities.get(userId))}`)
+}
+
+function CommentInput({ label, body, onChange, onMentionSelected, disabled, autoFocus }: {
   label: string
   body: string
   onChange: (body: string) => void
+  onMentionSelected?: (candidate: UserSummary) => void
   disabled?: boolean
   autoFocus?: boolean
 }) {
@@ -77,12 +93,13 @@ function CommentInput({ label, body, onChange, disabled, autoFocus }: {
     setMentionSearch({ query: match[1], start, end: cursor })
   }
 
-  function insertMention(candidate: { id: string }) {
+  function insertMention(candidate: UserSummary) {
     if (!mentionSearch) return
-    const token = `@[${candidate.id}]`
+    const token = `@${candidate.username}`
     const nextBody = body.slice(0, mentionSearch.start) + token + body.slice(mentionSearch.end)
     const nextCursor = mentionSearch.start + token.length
     onChange(nextBody)
+    onMentionSelected?.(candidate)
     setMentionSearch(null)
     requestAnimationFrame(() => commentInput.current?.setSelectionRange(nextCursor, nextCursor))
   }
@@ -112,6 +129,11 @@ function CommentInput({ label, body, onChange, disabled, autoFocus }: {
               key={candidate.id}
               onClick={() => insertMention(candidate)}
             >
+              {candidate.profile_picture_url
+                ? <img className="mention-suggestion-avatar" src={candidate.profile_picture_url} alt="" />
+                : <span className="mention-suggestion-avatar mention-suggestion-avatar-fallback" aria-hidden="true">
+                    {(candidate.display_name || candidate.username).slice(0, 1).toUpperCase()}
+                  </span>}
               <strong>{candidate.display_name || candidate.username}</strong>
               <span>@{candidate.username}</span>
             </button>
@@ -122,15 +144,17 @@ function CommentInput({ label, body, onChange, disabled, autoFocus }: {
   )
 }
 
-function InlineCommentEditor({ entry, onClose, onSaved }: {
+function InlineCommentEditor({ entry, identities, onClose, onSaved }: {
   entry: ActivityEntry
+  identities: Map<string, UserSummary>
   onClose: () => void
   onSaved: () => Promise<unknown>
 }) {
-  const [draft, setDraft] = useState(entry.body ?? '')
+  const [draft, setDraft] = useState(displayMentionTokens(entry.body ?? '', identities))
+  const selectedUsers = useRef<UserSummary[]>([])
   const submitting = useRef(false)
   const save = useMutation({
-    mutationFn: (body: string) => updateIssueComment(entry.id, body),
+    mutationFn: (body: string) => updateIssueComment(entry.id, encodeMentionHandles(body, selectedUsers.current, identities)),
     onSuccess: async () => {
       await onSaved()
       onClose()
@@ -147,7 +171,8 @@ function InlineCommentEditor({ entry, onClose, onSaved }: {
 
   return (
     <form className="timeline-comment-form timeline-inline-editor" onSubmit={submit}>
-      <CommentInput label="Edit comment" body={draft} onChange={setDraft} disabled={save.isPending} autoFocus />
+      <CommentInput label="Edit comment" body={draft} onChange={setDraft}
+        onMentionSelected={(candidate) => { selectedUsers.current.push(candidate) }} disabled={save.isPending} autoFocus />
       {save.isError && (
         <p className="workspace-inline-error" role="alert">Your comment could not be saved. Please try again.</p>
       )}
@@ -165,6 +190,7 @@ function InlineCommentEditor({ entry, onClose, onSaved }: {
 
 function ActivityItem({
   entry,
+  identities,
   identity,
   avatarUrl,
   currentUserId,
@@ -172,6 +198,7 @@ function ActivityItem({
   onDelete,
 }: {
   entry: ActivityEntry
+  identities: Map<string, UserSummary>
   identity?: UserSummary
   avatarUrl?: string | null
   currentUserId?: string
@@ -210,8 +237,8 @@ function ActivityItem({
           <time dateTime={timestamp}>{date.toLocaleString()}</time>
         </div>
         {showEditor
-          ? <InlineCommentEditor entry={entry} onClose={() => setEditing(false)} onSaved={onSaved} />
-          : (isComment || entry.type === 'worklog') && entry.body && <MarkdownContent source={entry.body} />}
+          ? <InlineCommentEditor entry={entry} identities={identities} onClose={() => setEditing(false)} onSaved={onSaved} />
+          : (isComment || entry.type === 'worklog') && entry.body && <MarkdownContent source={isComment ? displayMentionTokens(entry.body, identities) : entry.body} />}
         {isComment && entry.edited_at && <span className="timeline-edited">Edited</span>}
         {isOwner && !showEditor && (
           <div className="timeline-entry-actions">
@@ -273,12 +300,18 @@ export function ActivityTimeline({ issueId }: { issueId: string }) {
   }
   const entries = [...entriesById.values()].reverse()
   const participantIds = participantsQuery.data?.participants ?? []
-  const identityIds = [...new Set([...participantIds, ...entries.map((entry) => entry.actor_id)])].sort()
+  const mentionedIds = entries.flatMap((entry) => {
+    const ids = entry.data.mentioned_user_ids
+    return Array.isArray(ids) ? ids.filter((id): id is string => typeof id === 'string') : []
+  })
+  const identityIds = [...new Set([...participantIds, ...entries.map((entry) => entry.actor_id), ...mentionedIds])].sort()
   const identitiesQuery = useQuery({
     queryKey: ['issueActivityIdentities', issueId, identityIds],
     queryFn: ({ signal }) => getUsersByIds(identityIds, signal),
     enabled: !accessDenied && !activityQuery.isPending && !participantsQuery.isPending && identityIds.length > 0,
     staleTime: 5 * 60_000,
+    refetchInterval: accessDenied ? false : IDENTITIES_REFRESH_MS,
+    refetchIntervalInBackground: false,
     retry: false,
   })
   const identities = new Map(identitiesQuery.data?.map((identity) => [identity.id, identity]))
@@ -286,6 +319,7 @@ export function ActivityTimeline({ issueId }: { issueId: string }) {
     identities.set(user.id, user)
   }
   const [body, setBody] = useState('')
+  const selectedMentionUsers = useRef<UserSummary[]>([])
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const [worklogMinutes, setWorklogMinutes] = useState('')
   const [worklogBody, setWorklogBody] = useState('')
@@ -301,9 +335,9 @@ export function ActivityTimeline({ issueId }: { issueId: string }) {
     queryClient.invalidateQueries({ queryKey: participantsKey }),
   ])
   const createMutation = useMutation({
-    mutationFn: (comment: string) => createIssueComment(issueId, comment),
-    onSuccess: async (_entry, submittedBody) => {
-      setBody((draft) => draft === submittedBody ? '' : draft)
+    mutationFn: ({ comment }: { comment: string }) => createIssueComment(issueId, encodeMentionHandles(comment, selectedMentionUsers.current)),
+    onSuccess: async (_entry, variables) => {
+      setBody((draft) => draft === variables.comment ? '' : draft)
       setErrorMessage(null)
       await refreshActivity()
     },
@@ -333,7 +367,7 @@ export function ActivityTimeline({ issueId }: { issueId: string }) {
   function submitComment(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!body.trim() || createMutation.isPending) return
-    createMutation.mutate(body)
+    createMutation.mutate({ comment: body })
   }
 
   if (accessDenied) {
@@ -377,7 +411,8 @@ export function ActivityTimeline({ issueId }: { issueId: string }) {
       )}
 
       <form className="timeline-comment-form" onSubmit={submitComment}>
-        <CommentInput label="Add a comment" body={body} onChange={setBody} />
+        <CommentInput label="Add a comment" body={body} onChange={setBody}
+          onMentionSelected={(candidate) => { selectedMentionUsers.current.push(candidate) }} />
         <div className="timeline-form-footer">
           <span>Markdown supported · {body.length}/10000</span>
           <div>
@@ -434,9 +469,11 @@ export function ActivityTimeline({ issueId }: { issueId: string }) {
             <ActivityItem
               key={entry.id}
               entry={entry}
+              identities={identities}
               identity={identities.get(entry.actor_id)}
-              avatarUrl={entry.actor_id === user?.id && identities.get(entry.actor_id)?.username
-                ? user.profile_picture_url : undefined}
+              avatarUrl={entry.actor_id === user?.id
+                ? user.profile_picture_url ?? identities.get(entry.actor_id)?.profile_picture_url
+                : identities.get(entry.actor_id)?.profile_picture_url}
               currentUserId={user?.id}
               onSaved={refreshActivity}
               onDelete={(item) => deleteMutation.mutate(item.id)}

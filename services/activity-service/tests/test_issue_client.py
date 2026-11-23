@@ -6,6 +6,7 @@ import pytest
 from app.services.issue_client import (
     IssueNotFoundError,
     IssueServiceUnavailableError,
+    get_issue_context,
     validate_issue,
 )
 
@@ -29,6 +30,22 @@ def test_validate_issue_success(monkeypatch):
         headers={"Authorization": "Bearer test-token"},
         timeout=2.0,
     )
+
+
+def test_get_issue_context_returns_project_members(monkeypatch):
+    monkeypatch.setenv("ISSUE_INTERNAL_URL", ISSUE_URL)
+    response = Mock(status_code=200)
+    response.json.return_value = {
+        "id": str(ISSUE_ID),
+        "key": "TEST-1",
+        "project_member_ids": [str(ISSUE_ID)],
+    }
+    monkeypatch.setattr(httpx, "get", Mock(return_value=response))
+
+    context = get_issue_context(ISSUE_ID, "Bearer test-token")
+
+    assert context.key == "TEST-1"
+    assert context.project_member_ids == [str(ISSUE_ID)]
 
 
 def test_validate_issue_not_found(monkeypatch):
