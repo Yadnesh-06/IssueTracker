@@ -3,20 +3,22 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { getProjectIssues, rankIssue, updateIssueStatus } from '../../api/issues'
-import { completeSprint, getProjectSprints, startSprint } from '../../api/sprints'
+import { getProjectIssues, rankIssue, updateIssue, updateIssueStatus } from '../../api/issues'
+import { completeSprint, createSprint, getProjectSprints, startSprint } from '../../api/sprints'
 import { getProjects } from '../../api/projects'
 import { getUsersByIds } from '../../api/users'
+import { issueFixture } from '../issues/issueFixture'
 import { BacklogPage } from '../backlog/BacklogPage'
 import { BoardPage } from './BoardPage'
 
 vi.mock('../../api/issues', () => ({
   getProjectIssues: vi.fn(),
   rankIssue: vi.fn(),
+  updateIssue: vi.fn(),
   updateIssueStatus: vi.fn(),
 }))
 vi.mock('../../api/sprints', () => ({
-  getProjectSprints: vi.fn(), startSprint: vi.fn(), completeSprint: vi.fn(),
+  getProjectSprints: vi.fn(), createSprint: vi.fn(), startSprint: vi.fn(), completeSprint: vi.fn(),
 }))
 vi.mock('../../api/projects', () => ({ getProjects: vi.fn() }))
 vi.mock('../../api/users', () => ({ getUsersByIds: vi.fn() }))
@@ -117,6 +119,22 @@ async function dragTo(target: HTMLElement, key = 'TEAM-1', y = 55) {
   fireEvent.pointerUp(handle)
 }
 
+async function dragIssueToTarget(target: HTMLElement, key: string, destinationClass: string) {
+  const card = screen.getByLabelText(`Draggable issue ${key}: Review the sprint plan`)
+  const rect = (x: number, y: number, width: number, height: number) => new DOMRect(x, y, width, height)
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    if (this === card) return rect(10, 20, 150, 100)
+    if (this === target) return rect(200, 20, 300, 120)
+    return rect(0, 0, 0, 0)
+  })
+  fireEvent.pointerDown(card, { isPrimary: true, button: 0, clientX: 35, clientY: 45 })
+  fireEvent.pointerMove(card, { isPrimary: true, clientX: 50, clientY: 45 })
+  await waitFor(() => expect(card).toHaveClass('issue-card-dragging'))
+  fireEvent.pointerMove(target, { isPrimary: true, clientX: 245, clientY: 75 })
+  await waitFor(() => expect(target).toHaveClass(destinationClass))
+  fireEvent.pointerUp(target)
+}
+
 describe('project board and backlog', () => {
   afterEach(() => {
     cleanup()
@@ -148,6 +166,45 @@ describe('project board and backlog', () => {
     expect(screen.getByRole('heading', { name: 'Done' })).toBeInTheDocument()
     expect(await screen.findByText('Subtask of')).toBeInTheDocument()
     expect(screen.getByText('TEAM-1', { selector: 'strong' })).toBeInTheDocument()
+  })
+
+  it('creates a sprint from the backlog and exposes it in the board sprint filter', async () => {
+    const created = { ...activeSprint, id: 'sprint-new', name: 'December iteration', state: 'planned' as const }
+    vi.mocked(createSprint).mockResolvedValue(created)
+    vi.mocked(getProjectSprints).mockResolvedValue({ items: [created] })
+    renderPage('backlog')
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Create sprint' }))
+    fireEvent.change(screen.getByLabelText('Sprint name'), { target: { value: 'December iteration' } })
+    fireEvent.change(screen.getByLabelText('Goal (optional)'), { target: { value: 'Ship planned work' } })
+    fireEvent.change(screen.getByLabelText('Start date (optional)'), { target: { value: '2026-12-01' } })
+    fireEvent.change(screen.getByLabelText('End date (optional)'), { target: { value: '2026-12-14' } })
+    fireEvent.submit(screen.getByRole('form', { name: 'Create sprint' }))
+
+    await waitFor(() => expect(vi.mocked(createSprint).mock.calls[0]?.[0]).toEqual({
+      project_id: project.id,
+      name: 'December iteration',
+      goal: 'Ship planned work',
+      start_date: '2026-12-01',
+      end_date: '2026-12-14',
+    }))
+    expect(await screen.findByText('December iteration', { selector: 'strong' })).toBeInTheDocument()
+
+    cleanup()
+    renderPage('board')
+    expect(await screen.findByRole('option', { name: /December iteration.*planned/ })).toBeInTheDocument()
+  })
+
+  it('rejects sprint date ranges where the start is after the end', async () => {
+    renderPage('backlog')
+    fireEvent.click(await screen.findByRole('button', { name: 'Create sprint' }))
+    fireEvent.change(screen.getByLabelText('Sprint name'), { target: { value: 'Invalid dates' } })
+    fireEvent.change(screen.getByLabelText('Start date (optional)'), { target: { value: '2026-12-15' } })
+    fireEvent.change(screen.getByLabelText('End date (optional)'), { target: { value: '2026-12-01' } })
+    fireEvent.submit(screen.getByRole('form', { name: 'Create sprint' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Start date cannot be after end date.')
+    expect(createSprint).not.toHaveBeenCalled()
   })
 
   it('starts a planned sprint and completes it using server-confirmed state', async () => {
@@ -320,7 +377,7 @@ describe('project board and backlog', () => {
     renderPage('board')
     expect(await screen.findByRole('alert')).toHaveTextContent('couldn’t load board issues')
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Try again' })))
-    expect(await screen.findAllByText('No issues')).toHaveLength(4)
+    await waitFor(() => expect(screen.getAllByText('No issues')).toHaveLength(4), { timeout: 3_000 })
   })
 
   it('shows backlog issues and sprint sections from the selected project', async () => {
@@ -337,9 +394,105 @@ describe('project board and backlog', () => {
       'href', `/projects/${project.id}/issues/${backlogIssue.id}`,
     )
     expect(screen.getByRole('link', { name: 'Board' })).toHaveAttribute('href', `/projects/${project.id}/board`)
-    const sprintSummary = await screen.findByText('November iteration')
+    const sprintSummary = await screen.findByText('November iteration', { selector: 'strong' })
     expect(sprintSummary).toBeInTheDocument()
     expect(within(sprintSummary.closest('summary')!).getByText('active')).toBeInTheDocument()
     expect(await screen.findByText('Review the sprint plan')).toBeInTheDocument()
+  })
+
+  it('assigns a backlog issue using the sprint selector and refreshes both lists', async () => {
+    const backlogIssue = { ...todoIssue, sprint_id: null, title: 'Unscheduled work' }
+    let assigned = false
+    vi.mocked(getProjectIssues).mockImplementation(async ({ sprint }) => {
+      if (sprint === 'none') return assigned ? [] : [backlogIssue]
+      if (sprint === activeSprint.id || sprint === 'active') return assigned ? [{ ...backlogIssue, sprint_id: activeSprint.id }] : []
+      return []
+    })
+    vi.mocked(updateIssue).mockImplementation(async (id, patch) => {
+      assigned = patch.sprint_id === activeSprint.id
+      return { ...issueFixture, ...patch, id, project_id: project.id, sprint_id: activeSprint.id }
+    })
+
+    renderPage('backlog')
+    expect(await screen.findByText('Unscheduled work')).toBeInTheDocument()
+    fireEvent.change(screen.getByRole('combobox', { name: 'Move TEAM-1 to sprint' }), {
+      target: { value: activeSprint.id },
+    })
+
+    await waitFor(() => expect(updateIssue).toHaveBeenCalledWith('issue-1', { sprint_id: activeSprint.id }))
+    expect(await screen.findByText('Your backlog is clear. New unscheduled issues will show up here.')).toBeInTheDocument()
+    expect(await screen.findByText('Unscheduled work')).toBeInTheDocument()
+    expect(screen.getByText('1', { selector: '.sprint-panel .section-count' })).toBeInTheDocument()
+
+    cleanup()
+    renderPage('board')
+    expect(await screen.findByRole('heading', { name: 'Unscheduled work' })).toBeInTheDocument()
+  })
+
+  it.each([
+    ['backlog', activeSprint.id],
+    ['backlog', 'sprint-2'],
+    [activeSprint.id, 'sprint-2'],
+    ['sprint-2', activeSprint.id],
+    [activeSprint.id, 'backlog'],
+    ['sprint-2', 'backlog'],
+  ])('drags an issue from %s to %s and keeps that assignment after reload', async (source, destination) => {
+    const plannedSprint = { ...activeSprint, id: 'sprint-2', name: 'December iteration', state: 'planned' as const }
+    let location = source
+    const issueAtLocation = () => ({ ...todoIssue, sprint_id: location === 'backlog' ? null : location })
+    vi.mocked(getProjectSprints).mockResolvedValue({ items: [activeSprint, plannedSprint] })
+    vi.mocked(getProjectIssues).mockImplementation(async ({ sprint }) => {
+      if (sprint === 'none') return location === 'backlog' ? [issueAtLocation()] : []
+      if (sprint === activeSprint.id || sprint === 'active') return location === activeSprint.id ? [issueAtLocation()] : []
+      if (sprint === plannedSprint.id) return location === plannedSprint.id ? [issueAtLocation()] : []
+      return []
+    })
+    vi.mocked(updateIssue).mockImplementation(async (id, patch) => {
+      location = patch.sprint_id ?? 'backlog'
+      return { ...issueFixture, ...patch, id, project_id: project.id, sprint_id: patch.sprint_id }
+    })
+
+    renderPage('backlog')
+    await screen.findByLabelText('Draggable issue TEAM-1: Review the sprint plan')
+    if (source === plannedSprint.id) {
+      fireEvent.click(screen.getByText(plannedSprint.name, { selector: 'strong' }))
+    }
+    const target = destination === 'backlog'
+      ? screen.getByRole('region', { name: 'Backlog drop target' })
+      : screen.getByRole('region', {
+        name: `Sprint drop target: ${destination === activeSprint.id ? activeSprint.name : plannedSprint.name}`,
+      })
+    await dragIssueToTarget(target, 'TEAM-1', destination === 'backlog'
+      ? 'backlog-drop-target-over'
+      : 'sprint-drop-target-over')
+
+    const expectedSprint = destination === 'backlog' ? null : destination
+    await waitFor(() => expect(updateIssue).toHaveBeenCalledWith('issue-1', { sprint_id: expectedSprint }))
+    expect(location).toBe(expectedSprint ?? 'backlog')
+
+    cleanup()
+    renderPage('backlog')
+    if (destination === 'backlog') {
+      expect(await screen.findByLabelText('Draggable issue TEAM-1: Review the sprint plan')).toBeInTheDocument()
+    } else {
+      const sprintName = destination === activeSprint.id ? activeSprint.name : plannedSprint.name
+      fireEvent.click(await screen.findByText(sprintName, { selector: 'strong' }))
+      expect(await screen.findByLabelText('Draggable issue TEAM-1: Review the sprint plan')).toBeInTheDocument()
+    }
+  })
+
+  it('keeps an issue in its original location when sprint assignment fails', async () => {
+    const backlogIssue = { ...todoIssue, sprint_id: null }
+    vi.mocked(getProjectIssues).mockImplementation(async ({ sprint }) => sprint === 'none' ? [backlogIssue] : [])
+    vi.mocked(updateIssue).mockRejectedValueOnce(new Error('Issue Service unavailable'))
+    renderPage('backlog')
+
+    fireEvent.change(await screen.findByRole('combobox', { name: 'Move TEAM-1 to sprint' }), {
+      target: { value: activeSprint.id },
+    })
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('It remains in its previous location.')
+    expect(screen.getByLabelText('Draggable issue TEAM-1: Review the sprint plan')).toBeInTheDocument()
+    expect(screen.getByText('1', { selector: '.backlog-section .section-count' })).toBeInTheDocument()
   })
 })

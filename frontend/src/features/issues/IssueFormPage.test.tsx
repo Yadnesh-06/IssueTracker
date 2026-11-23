@@ -57,7 +57,7 @@ it('validates dates, displays structured API validation, and creates an issue wi
     .mockRejectedValueOnce(new ApiError(422, 'VALIDATION_ERROR', 'Request validation failed', {
       errors: [{ field: 'body.assignee_id', message: 'Assignee is inactive.' }],
     }))
-    .mockResolvedValue({ ...issueFixture, number: 21 })
+    .mockResolvedValue({ ...issueFixture, labels: ['manual-test'], number: 21 })
   renderForm('/projects/project-id/issues/new')
 
   const title = screen.getByLabelText('Title')
@@ -86,11 +86,14 @@ it('validates dates, displays structured API validation, and creates an issue wi
   expect(title).toHaveValue('Fix login')
   expect(createIssue).toHaveBeenLastCalledWith(expect.objectContaining({ assignee_id: active.id }))
   fireEvent.click(screen.getByRole('button', { name: 'Clear assignee' }))
+  fireEvent.change(screen.getByLabelText('Labels (one per line)'), { target: { value: 'manual-test' } })
+  vi.mocked(getIssue).mockResolvedValue({ ...issueFixture, labels: ['manual-test'] })
   fireEvent.click(submit)
 
   expect(await screen.findByRole('heading', { name: 'Fix login' })).toBeInTheDocument()
+  expect(screen.getAllByText('manual-test').some((element) => element.tagName === 'LI')).toBe(true)
   expect(createIssue).toHaveBeenLastCalledWith({
-    project_id: 'project-id', title: 'Fix login', type: 'bug', description: 'Login fails', priority: 'high', parent_id: 'parent-id', start_date: '2026-11-23', due_date: '2026-11-24',
+    project_id: 'project-id', title: 'Fix login', type: 'bug', description: 'Login fails', priority: 'high', parent_id: 'parent-id', start_date: '2026-11-23', due_date: '2026-11-24', labels: ['manual-test'],
   })
 })
 

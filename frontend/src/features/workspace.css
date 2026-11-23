@@ -8,7 +8,7 @@ body {
 }
 
 .workspace-page {
-  min-height: 100vh;
+  min-height: 0;
   color: #182238;
 }
 
@@ -358,6 +358,44 @@ body {
 .sprint-section {
   margin-top: 1.7rem;
 }
+
+.sprint-list-heading > button { margin-left: .5rem; }
+
+.sprint-create-form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .9rem;
+  max-width: 52rem;
+  margin: 0 0 1.25rem 2.8rem;
+  border: 1px solid #e3e6ef;
+  border-radius: 12px;
+  background: white;
+  padding: 1rem;
+}
+
+.sprint-create-form label {
+  display: grid;
+  gap: .35rem;
+  color: #59647a;
+  font-size: .8rem;
+  font-weight: 650;
+}
+
+.sprint-create-form input,
+.sprint-create-form textarea {
+  min-width: 0;
+  border: 1px solid #d9deea;
+  border-radius: 8px;
+  background: white;
+  color: #26324a;
+  font: inherit;
+  padding: .6rem .7rem;
+}
+
+.sprint-create-form .workspace-inline-error,
+.sprint-create-actions { grid-column: 1 / -1; }
+
+.sprint-create-actions { display: flex; gap: .6rem; }
 
 .section-heading-row {
   display: flex;
@@ -1096,6 +1134,7 @@ body {
 }
 
 @media (max-width: 620px) {
+  .sprint-create-form { grid-template-columns: 1fr; margin-left: 0; }
   .timeline-entry-heading,
   .timeline-form-footer {
     align-items: flex-start;
@@ -1142,6 +1181,27 @@ body {
   gap: 1rem;
   padding: 0.7rem 0.85rem;
 }
+
+.backlog-issue-actions {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  margin-left: auto;
+}
+
+.backlog-sprint-select select {
+  max-width: 12rem;
+  border: 1px solid #d9deea;
+  border-radius: 8px;
+  background: white;
+  color: #4f5bd2;
+  font: inherit;
+  font-size: .75rem;
+  padding: .4rem .55rem;
+}
+
+.issue-card-draggable { cursor: grab; touch-action: manipulation; }
+.issue-card-draggable:active { cursor: grabbing; }
 
 .issue-card-topline {
   display: flex;
@@ -1324,6 +1384,17 @@ body {
 .sprint-list {
   display: grid;
   gap: 0.7rem;
+}
+
+.sprint-drop-target-over > .sprint-panel {
+  border-color: #626ce6;
+  box-shadow: 0 0 0 3px rgb(98 108 230 / 16%);
+}
+
+.backlog-drop-target-over {
+  outline: 2px dashed #626ce6;
+  outline-offset: .3rem;
+  border-radius: 12px;
 }
 
 .sprint-panel {

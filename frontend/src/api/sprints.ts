@@ -13,6 +13,14 @@ export interface Sprint {
   created_at: string
 }
 
+export interface SprintCreate {
+  project_id: string
+  name: string
+  goal?: string | null
+  start_date?: string | null
+  end_date?: string | null
+}
+
 interface SprintListResponse {
   items: Sprint[]
 }
@@ -20,6 +28,13 @@ interface SprintListResponse {
 export function getProjectSprints(projectId: string): Promise<SprintListResponse> {
   const params = new URLSearchParams({ project: projectId })
   return apiFetch<SprintListResponse>(`/api/sprints?${params.toString()}`)
+}
+
+export function createSprint(data: SprintCreate): Promise<Sprint> {
+  return apiFetch<Sprint>('/api/sprints', {
+    method: 'POST',
+    body: JSON.stringify(data),
+  })
 }
 
 export function startSprint(id: string): Promise<Sprint> {
