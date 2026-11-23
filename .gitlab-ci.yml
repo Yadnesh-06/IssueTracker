@@ -1,0 +1,145 @@
+stages:
+  - lint
+  - test
+  - build
+
+workflow:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+    - if: '$CI_COMMIT_BRANCH == "dev"'
+    - when: never
+
+variables:
+  UV_VERSION: "0.13.9"
+  UV_CACHE_DIR: "$CI_PROJECT_DIR/.cache/uv"
+  UV_LINK_MODE: "copy"
+
+cache:
+  key: "$CI_COMMIT_REF_SLUG"
+  paths:
+    - .cache/uv/
+
+lint:
+  stage: lint
+  image: python:3.13-slim
+  before_script:
+    - apt-get update && apt-get install -y --no-install-recommends curl ca-certificates
+    - curl -LsSf https://astral.sh/uv/install.sh | env UV_VERSION="$UV_VERSION" sh
+    - export PATH="$HOME/.local/bin:$PATH"
+    - uv --version
+    - uv sync --frozen --only-group dev
+  script:
+    - uv run --frozen --no-sync ruff check services/ shared/
+
+test:
+  stage: test
+  image: python:3.13-slim
+  services:
+    - name: postgres:17
+      alias: postgres
+      entrypoint: ["/bin/sh", "-ec"]
+      command:
+        - |
+          run_id=$(printf '%032x' "${CI_JOB_ID:?CI_JOB_ID is required}")
+          export PGDATA="/var/lib/postgresql/data/ci-$run_id"
+          exec docker-entrypoint.sh postgres -c listen_addresses=127.0.0.1 -c "issuetracker.test_run=$run_id"
+  variables:
+    # Use the service entrypoint declared above instead of the image default.
+    FF_KUBERNETES_HONOR_ENTRYPOINT: "false"
+    POSTGRES_DB: auth_test_db
+    POSTGRES_USER: auth_user
+    POSTGRES_PASSWORD: ci_test_password
+  before_script:
+    - apt-get update && apt-get install -y --no-install-recommends curl ca-certificates openssl postgresql-client && rm -rf /var/lib/apt/lists/*
+    - curl -LsSf https://astral.sh/uv/install.sh | env UV_VERSION="$UV_VERSION" sh
+    - export PATH="$HOME/.local/bin:$PATH"
+    - uv --version
+    - mkdir -p secrets/jwt
+    - openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:4096 -out secrets/jwt/private.pem
+    - openssl pkey -in secrets/jwt/private.pem -pubout -out secrets/jwt/public.pem
+    - chmod 600 secrets/jwt/private.pem
+    - chmod 644 secrets/jwt/public.pem
+    - uv sync --frozen --all-groups
+  script:
+    - |
+      set +x
+      TEST_POSTGRES_RUN_ID=$(printf '%032x' "${CI_JOB_ID:?CI_JOB_ID is required}")
+      export TEST_POSTGRES_RUN_ID
+      export TEST_POSTGRES_DATA_DIRECTORY="/var/lib/postgresql/data/ci-$TEST_POSTGRES_RUN_ID"
+      export AUTH_DB_HOST=127.0.0.1 AUTH_DB_PORT=5432 AUTH_DB_NAME=auth_test_db
+      export AUTH_DB_PASSWORD="$POSTGRES_PASSWORD"
+      export TEST_AUTH_DATABASE_URL="postgresql+psycopg://auth_user:$AUTH_DB_PASSWORD@127.0.0.1:5432/auth_test_db"
+      export TEST_ISSUE_DATABASE_URL="postgresql+psycopg://auth_user:$AUTH_DB_PASSWORD@127.0.0.1:5432/issue_test_db"
+
+      for attempt in $(seq 1 30); do
+        if env -i PATH="$PATH" pg_isready -q -h 127.0.0.1 -p 5432 -U auth_user -d auth_test_db; then
+          break
+        fi
+        if [ "$attempt" -eq 30 ]; then
+          echo "Disposable PostgreSQL did not become ready on loopback" >&2
+          exit 1
+        fi
+        sleep 1
+      done
+
+      PYTHONPATH=shared uv run --frozen --no-sync python - <<'PY'
+      from sqlalchemy import create_engine
+
+      from common.tests.backend_support import verify_test_database
+
+      auth_url = verify_test_database("TEST_AUTH_DATABASE_URL", "auth_test_db")
+      engine = create_engine(auth_url, isolation_level="AUTOCOMMIT", hide_parameters=True)
+      try:
+          with engine.connect() as connection:
+              connection.exec_driver_sql("CREATE DATABASE issue_test_db")
+      finally:
+          engine.dispose()
+      verify_test_database("TEST_ISSUE_DATABASE_URL", "issue_test_db")
+      print("Verified both disposable PostgreSQL databases on loopback")
+      PY
+    - cd services/auth-service && PYTHONPATH=.:../../shared uv run --frozen --no-sync alembic upgrade head
+    - cd ../..
+    - cd services/issue-service && DATABASE_URL="$TEST_ISSUE_DATABASE_URL" PYTHONPATH=.:../../shared uv run --frozen --no-sync alembic upgrade head
+    - cd ../..
+    - PYTHONPATH=services/auth-service:shared uv run --frozen --no-sync python -m pytest -v services/auth-service/tests
+    - PYTHONPATH=services/issue-service:shared uv run --frozen --no-sync python -m pytest -v services/issue-service/tests
+    - PYTHONPATH=shared uv run --frozen --no-sync python -m pytest -v shared/common/tests
+
+build:
+  stage: build
+  image:
+    name: moby/buildkit:rootless
+    entrypoint: [""]
+  variables:
+    BUILDKITD_FLAGS: "--oci-worker-no-process-sandbox"
+  script:
+    - |
+      for service_dir in services/*-service; do
+        [ -d "$service_dir" ] || continue
+        service_name=$(basename "$service_dir")
+        dockerfile="$service_dir/Dockerfile"
+
+        if [ ! -f "$dockerfile" ]; then
+          echo "ERROR: Dockerfile missing for $service_name"
+          exit 1
+        fi
+
+        if [ ! -s "$dockerfile" ]; then
+          echo "SKIPPING: $service_name has an empty Dockerfile"
+          continue
+        fi
+
+        echo "Building $service_name with BuildKit"
+
+        buildctl-daemonless.sh build \
+          --frontend dockerfile.v0 \
+          --local context=. \
+          --local dockerfile=. \
+          --opt filename="$dockerfile" \
+          --output type=oci,dest="$service_dir/$service_name.oci.tar"
+      done
+  artifacts:
+    paths:
+      - services/*-service/*.oci.tar
+    expire_in: 1 week

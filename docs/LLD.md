@@ -6,7 +6,7 @@ Author: Yadnesh Sirdeshmukh · 13 Nov 2026 · Companion to: HLD.md
 | Item | Decision |
 |---|---|
 | Services | Auth, Issue, Activity, Notification (FastAPI) |
-| Data | PostgreSQL 16, one logical database and user per service |
+| Data | PostgreSQL 17, one logical database and user per service |
 | Messaging | RabbitMQ topic exchange `tracker.events`, transactional outbox |
 | Frontend | React + TypeScript (Vite) single-page app |
 | Delivery | Docker Compose locally (Phases 0–6); AWS ECS Fargate (Phase 7) |
@@ -29,7 +29,7 @@ It covers all four backend services, the shared library, the gateway, the SPA, C
 |---|---|
 | Language / runtime | Python 3.11 |
 | Web framework | FastAPI, Pydantic v2, pydantic-settings, uvicorn |
-| Persistence | SQLAlchemy 2.0 (sync, psycopg 3), Alembic (one history per service), PostgreSQL 16 with `pg_trgm` |
+| Persistence | SQLAlchemy 2.0 (sync, psycopg 3), Alembic (one history per service), PostgreSQL 17 with `pg_trgm` |
 | Security | PyJWT (RS256), argon2-cffi |
 | Messaging | RabbitMQ (management plugin), aio-pika |
 | Internal HTTP client | httpx |
@@ -550,7 +550,7 @@ Notification types: `assigned`, `status_changed`, `comment`, `mention`.
 | `POST /api/notifications/{id}/read` | — | 204 (404 if not the caller's) |
 | `POST /api/notifications/read-all` | — | 204 |
 
-**Assumption:** watch and unwatch don't check that the issue exists. A watcher row for a deleted issue is removed when `issue.deleted` arrives.
+Watch and unwatch validate issue access. The notification worker currently ignores `issue.deleted`: watcher and notification rows remain stored, although notification APIs filter out inaccessible issues. Follow-up: decide the retention and cleanup policy for these rows.
 
 #### 3.4.3 Worker (`python -m app.worker`)
 Consumes `notification.events`. Each message runs in one transaction: first `INSERT INTO processed_events ... ON CONFLICT DO NOTHING`. If the event was already processed, the handler skips it and acks. Otherwise it applies the handler and commits.
@@ -561,7 +561,7 @@ Consumes `notification.events`. Each message runs in one transaction: first `INS
 | `user.deleted` | Set `status = deleted`, `email = NULL`, `display_name = NULL`. |
 | `issue.created` | Add the reporter and the assignee (if any) as watchers (`ON CONFLICT DO NOTHING`). |
 | `issue.updated` | If `assignee_id` changed to a user: add them as a watcher and notify them (`assigned`). If `status` changed: notify all watchers (`status_changed`). |
-| `issue.deleted` | Delete that issue's watchers. |
+| `issue.deleted` | Ignored; existing watcher and notification rows remain stored. |
 | `comment.added` | Notify watchers (`comment`) and mentioned users (`mention`). |
 
 **Fan-out rules**, in `build_recipients(event) -> dict[user_id, type]`:
@@ -981,10 +981,12 @@ The internal HTTP clients use httpx with `timeout=2.0` and no automatic retries 
 
 ### 11.1 Environment variables
 
-| Variable | Services | Example (local) | Notes |
+| Variable | Services | Example | Notes |
 |---|---|---|---|
 | `SERVICE_NAME` | all | `issue` | added to every log line |
-| `DATABASE_URL` | all | `postgresql+psycopg://issue_user:***@postgres:5432/issue_db` | each service has its own user |
+| `AUTH_DB_HOST` | all | AWS RDS endpoint | shared RDS instance hosting the four service databases |
+| `AUTH_DB_PORT` | all | `5432` | PostgreSQL TLS is required |
+| `DATABASE_URL` | all | `postgresql+psycopg://issue_user:***@<rds-endpoint>:5432/issue_db?sslmode=require` | each service has its own database and user |
 | `RABBITMQ_URL` | all workers, Activity API | `amqp://tracker:***@rabbitmq:5672/` | |
 | `JWT_PUBLIC_KEY` | all | PEM | verification |
 | `JWT_PRIVATE_KEY` | Auth | PEM | signing; Auth only |
@@ -1024,7 +1026,7 @@ Each service ships a `.env.example`. Real `.env` files and `infra/keys/` are git
 | Container | Image / command | Port (host) | Depends on |
 |---|---|---|---|
 | `gateway` | `nginx:1.27-alpine` with `infra/nginx.conf` | 8080 | the four API containers |
-| `postgres` | `postgres:16`, runs `init-db.sql` (4 databases, 4 users) | 5432 | — |
+| `postgres` | `postgres:17`, runs `init-db.sql` (4 databases, 4 users) | 5432 | — |
 | `rabbitmq` | `rabbitmq:3.13-management`, loads `definitions.json` | 5672, 15672 | — |
 | `auth-api`, `issue-api`, `activity-api`, `notification-api` | service image, uvicorn | — | postgres (healthy) |
 | `auth-worker`, `issue-worker` | service image, `python -m app.worker` (relay) | — | postgres, rabbitmq |
@@ -1040,7 +1042,7 @@ Stages: `lint` → `test` → `build` → `e2e` → `push` → `deploy`.
 
 | Job | Rules | Script |
 |---|---|---|
-| `<svc>:lint-test` (×4) | MR or default branch, and `changes: services/<svc>/**, libs/common/**` | `ruff check`, `ruff format --check`, `mypy app`, `pytest`, with a `postgres:16` service |
+| `<svc>:lint-test` (×4) | MR or default branch, and `changes: services/<svc>/**, libs/common/**` | `ruff check`, `ruff format --check`, `mypy app`, `pytest`, with a `postgres:17` service |
 | `<svc>:build` (×4) | same | `docker build -f services/<svc>/Dockerfile .` |
 | `frontend` | `changes: frontend/**` | `npm ci`, `npm run lint`, `npm run build`; artifact `frontend/dist` |
 | `contracts` | `changes: contracts/**` | validate sample events against the schemas |
@@ -1058,7 +1060,7 @@ infra/terraform/
 └── modules/
     ├── network/     VPC, 2 public + 2 private subnets, 1 NAT gateway
     ├── ecr/         4 repositories
-    ├── rds/         single-AZ PostgreSQL 16, private, security group from ECS only
+    ├── rds/         single-AZ PostgreSQL 17, private, security group from ECS only
     ├── mq/          RabbitMQ broker (Amazon MQ or EC2, per the open decision)
     ├── ecs/         cluster, task definitions, 8 services (api + worker per service)
     ├── alb/         listener, target groups, rules (section 8.2)
