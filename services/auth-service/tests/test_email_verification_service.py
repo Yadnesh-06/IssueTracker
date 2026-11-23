@@ -61,20 +61,32 @@ def test_missing_ses_identity(ses_client):
 
 @pytest.mark.parametrize(
     "verification_status",
-    ["SUCCESS", "PENDING"],
+    ["SUCCESS", "PENDING", "FAILED", "TEMPORARY_FAILURE"],
 )
 def test_skip_existing_ses_identity(
     ses_client,
     verification_status,
+    monkeypatch,
 ):
+    legacy_client = MagicMock()
+    monkeypatch.setattr(
+        "app.services.email_verification_service.get_ses_legacy_client",
+        lambda: legacy_client,
+    )
     ses_client.get_email_identity.return_value = {
         "VerificationStatus": verification_status,
     }
 
     result = request_email_verification("user@example.com")
 
-    assert result == verification_status
+    assert result == ("SUCCESS" if verification_status == "SUCCESS" else "PENDING")
     ses_client.create_email_identity.assert_not_called()
+    if verification_status != "SUCCESS":
+        legacy_client.verify_email_identity.assert_called_once_with(
+            EmailAddress="user@example.com",
+        )
+    else:
+        legacy_client.verify_email_identity.assert_not_called()
 
 
 def test_create_new_ses_identity(ses_client):

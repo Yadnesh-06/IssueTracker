@@ -1,9 +1,11 @@
 import logging
+from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
 from common.auth import CurrentUser, get_current_user
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Response, status
 from fastapi.responses import JSONResponse
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
@@ -18,7 +20,7 @@ from app.schemas.auth_schema import (
     MessageResponse,
     ResetPasswordRequest,
 )
-from app.schemas.user import UserRegisterRequest, UserResponse
+from app.schemas.user import RegistrationResponse, UserRegisterRequest, UserResponse
 from app.services.auth_service import (
     InvalidCredentialsError,
     login_user,
@@ -76,13 +78,13 @@ def clear_refresh_cookie(response: Response) -> None:
 
 @router.post(
     "/register",
-    response_model=UserResponse,
+    response_model=RegistrationResponse,
     status_code=status.HTTP_201_CREATED,
 )
 def register(
     data: UserRegisterRequest,
     db: Annotated[Session, Depends(get_db)],
-) -> UserResponse:
+) -> RegistrationResponse:
     try:
         user = register_user(db, data)
 
@@ -95,18 +97,72 @@ def register(
             },
         ) from exc
 
-    user_response = UserResponse.model_validate(user)
+    email_verification_status = "UNAVAILABLE"
 
     # SES recipient verification is a sandbox email-delivery
     # requirement, not an application authentication requirement.
     if user.email:
+        user.email_verification_requested_at = datetime.now(UTC)
+        db.commit()
         try:
-            request_email_verification(user.email)
+            requested_status = request_email_verification(user.email)
+            if requested_status in {"PENDING", "SUCCESS"}:
+                email_verification_status = requested_status
 
         except EmailVerificationError:
-            logger.warning("Could not initiate SES recipient verification")
+            logger.exception("Could not initiate SES recipient verification")
 
-    return user_response
+    user_response = UserResponse.model_validate(user)
+    return RegistrationResponse.model_validate(
+        {
+            **user_response.model_dump(),
+            "email_verification_status": email_verification_status,
+        }
+    )
+
+
+@router.post(
+    "/resend-email-verification",
+    response_model=MessageResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+def resend_email_verification(
+    data: ForgotPasswordRequest,
+    db: Annotated[Session, Depends(get_db)],
+) -> MessageResponse:
+    """Resend SES verification without revealing whether an account exists."""
+    generic_message = (
+        "If an unverified account exists for that email, a verification email "
+        "has been requested. Check your inbox and spam folder. Wait one minute "
+        "before requesting another email."
+    )
+    normalized_email = str(data.email).lower()
+    user = db.scalar(
+        select(User)
+        .where(User.email == normalized_email)
+        .with_for_update()
+    )
+    now = datetime.now(UTC)
+
+    if user is None or user.email_verified:
+        return MessageResponse(message=generic_message)
+
+    last_requested = user.email_verification_requested_at
+    if last_requested is not None:
+        if last_requested.tzinfo is None:
+            last_requested = last_requested.replace(tzinfo=UTC)
+        if now - last_requested < timedelta(seconds=60):
+            return MessageResponse(message=generic_message)
+
+    # Save the throttle before contacting AWS to prevent concurrent resend calls.
+    user.email_verification_requested_at = now
+    db.commit()
+    try:
+        request_email_verification(normalized_email)
+    except EmailVerificationError:
+        logger.exception("Could not resend SES recipient verification")
+
+    return MessageResponse(message=generic_message)
 
 
 @router.get(
