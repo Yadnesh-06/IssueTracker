@@ -4,7 +4,6 @@ from unittest.mock import MagicMock
 
 import pytest
 from app.services.user_service import UserAlreadyExistsError
-
 from scripts import seed_demo_user
 
 
