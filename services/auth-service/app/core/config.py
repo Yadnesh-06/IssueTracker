@@ -22,7 +22,10 @@ class Settings(BaseSettings):
     S3_BUCKET_NAME: str | None = None
     S3_REGION: str = "ap-southeast-2"
     SES_REGION: str = "ap-southeast-2"
+    SES_AWS_PROFILE: str | None = None
     S3_PRESIGNED_URL_EXPIRE_SECONDS: int = 900
+    SES_API_ACCESS_KEY_ID: str | None = None
+    SES_API_SECRET_ACCESS_KEY: str | None = None
 
     JWT_ALGORITHM: Literal["RS256"] = "RS256"
     JWT_PUBLIC_KEY: str | None = None

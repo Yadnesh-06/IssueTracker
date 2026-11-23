@@ -16,6 +16,11 @@ export interface User {
   job_title?: string | null
 }
 
+export type EmailVerificationRequestStatus = 'PENDING' | 'SUCCESS' | 'UNAVAILABLE'
+export type RegistrationResponse = User & {
+  email_verification_status: EmailVerificationRequestStatus
+}
+
 export interface EmailVerificationStatus {
   email_verified: boolean
   verification_status: string
@@ -69,8 +74,8 @@ export async function login(
 
 export async function register(
   data: RegisterData,
-): Promise<User> {
-  return apiFetch<User>('/api/auth/register', {
+): Promise<RegistrationResponse> {
+  return apiFetch<RegistrationResponse>('/api/auth/register', {
     method: 'POST',
     body: JSON.stringify(data),
     skipAuth: true,
@@ -82,6 +87,15 @@ export async function getEmailVerificationStatus(): Promise<EmailVerificationSta
   return apiFetch<EmailVerificationStatus>(
     '/api/auth/email-verification-status',
   )
+}
+
+export function resendEmailVerification(email: string): Promise<MessageResponse> {
+  return apiFetch<MessageResponse>('/api/auth/resend-email-verification', {
+    method: 'POST',
+    body: JSON.stringify({ email }),
+    skipAuth: true,
+    skipRefresh: true,
+  })
 }
 
 

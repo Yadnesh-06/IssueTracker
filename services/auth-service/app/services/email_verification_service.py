@@ -13,13 +13,33 @@ class EmailVerificationError(Exception):
     """Raised when an SES identity verification operation fails."""
 
 
+def get_ses_session():
+    """Use dedicated SES credentials without changing the S3 credential source."""
+    settings = get_settings()
+    access_key = settings.SES_API_ACCESS_KEY_ID
+    secret_key = settings.SES_API_SECRET_ACCESS_KEY
+
+    if bool(access_key) != bool(secret_key):
+        raise EmailVerificationError(
+            "Both SES API access key settings must be configured."
+        )
+
+    if access_key and secret_key:
+        return boto3.Session(
+            aws_access_key_id=access_key,
+            aws_secret_access_key=secret_key,
+        )
+
+    return boto3.Session(profile_name=settings.SES_AWS_PROFILE)
+
+
 @lru_cache
 def get_ses_client():
     """Create and reuse an SES v2 client."""
 
     settings = get_settings()
-
-    return boto3.client(
+    session = get_ses_session()
+    return session.client(
         "sesv2",
         region_name=settings.SES_REGION,
         config=Config(
@@ -29,6 +49,22 @@ def get_ses_client():
                 "mode": "standard",
                 "total_max_attempts": 2,
             },
+        ),
+    )
+
+
+@lru_cache
+def get_ses_legacy_client():
+    """Create an SES client used to resend pending verification emails."""
+    settings = get_settings()
+    session = get_ses_session()
+    return session.client(
+        "ses",
+        region_name=settings.SES_REGION,
+        config=Config(
+            connect_timeout=3,
+            read_timeout=5,
+            retries={"mode": "standard", "total_max_attempts": 2},
         ),
     )
 
@@ -67,8 +103,16 @@ def request_email_verification(email: str) -> str:
 
     current_status = get_email_verification_status(email)
 
-    # Existing identities do not need to be recreated.
-    if current_status != "NOT_STARTED":
+    if current_status in {"PENDING", "FAILED", "TEMPORARY_FAILURE"}:
+        try:
+            get_ses_legacy_client().verify_email_identity(EmailAddress=email)
+        except (ClientError, BotoCoreError) as exc:
+            raise EmailVerificationError(
+                "Failed to resend the SES recipient verification email."
+            ) from exc
+        return "PENDING"
+
+    if current_status == "SUCCESS":
         return current_status
 
     try:

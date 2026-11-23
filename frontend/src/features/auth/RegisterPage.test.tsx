@@ -25,11 +25,12 @@ import {
 } from 'vitest'
 
 import { ApiError } from '../../api/ApiError'
-import { register } from '../../api/auth_frontend'
+import { register, resendEmailVerification } from '../../api/auth_frontend'
 import { RegisterPage } from './RegisterPage'
 
 vi.mock('../../api/auth_frontend', () => ({
   register: vi.fn(),
+  resendEmailVerification: vi.fn(),
 }))
 
 vi.mock('./AuthLayout', () => ({
@@ -39,6 +40,7 @@ vi.mock('./AuthLayout', () => ({
 }))
 
 const registerMock = vi.mocked(register)
+const resendVerificationMock = vi.mocked(resendEmailVerification)
 
 const originalShowModal = Object.getOwnPropertyDescriptor(
   HTMLDialogElement.prototype,
@@ -116,12 +118,16 @@ function mockSuccessfulRegistration() {
     status: 'active',
     created_at: '2026-01-01T00:00:00Z',
     updated_at: '2026-01-01T00:00:00Z',
+    email_verification_status: 'PENDING',
   } as Awaited<ReturnType<typeof register>>)
 }
 
 describe('RegisterPage', () => {
   beforeEach(() => {
     vi.resetAllMocks()
+    resendVerificationMock.mockResolvedValue({
+      message: 'If an unverified account exists, a verification email has been requested.',
+    })
 
     // jsdom may not implement native HTML dialog methods.
     // Define test-only implementations instead of using vi.spyOn().
@@ -246,7 +252,7 @@ describe('RegisterPage', () => {
 
     expect(
       within(dialog).getByText(
-        /amazon web services verification email/i,
+        /aws accepted the verification request/i,
       ),
     ).toBeInTheDocument()
 
@@ -255,6 +261,37 @@ describe('RegisterPage', () => {
         /you can sign in without completing email verification/i,
       ),
     ).toBeInTheDocument()
+  })
+
+  it('tells the user when AWS rejected the verification request', async () => {
+    registerMock.mockResolvedValue({
+      id: '123e4567-e89b-12d3-a456-426614174000',
+      username: 'test_user',
+      email: 'user@example.com',
+      display_name: null,
+      status: 'active',
+      created_at: '2026-01-01T00:00:00Z',
+      email_verification_status: 'UNAVAILABLE',
+    })
+
+    renderPage()
+    fillRegistrationForm()
+    submitRegistration()
+
+    expect(await screen.findByText(/aws did not accept the verification request/i)).toBeInTheDocument()
+  })
+
+  it('allows the user to request another verification email', async () => {
+    mockSuccessfulRegistration()
+    renderPage()
+    fillRegistrationForm()
+    submitRegistration()
+
+    const dialog = await screen.findByRole('dialog')
+    fireEvent.click(within(dialog).getByRole('button', { name: /resend verification email/i }))
+
+    await waitFor(() => expect(resendVerificationMock).toHaveBeenCalledWith('user@example.com'))
+    expect(await within(dialog).findByRole('status')).toHaveTextContent(/verification email has been requested/i)
   })
 
   it('navigates to login when the user continues', async () => {

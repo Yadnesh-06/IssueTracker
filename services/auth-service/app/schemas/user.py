@@ -1,6 +1,7 @@
 import re
 import uuid
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
@@ -48,6 +49,10 @@ class UserResponse(BaseModel):
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class RegistrationResponse(UserResponse):
+    email_verification_status: Literal["PENDING", "SUCCESS", "UNAVAILABLE"]
 
 class UserProfileResponse(UserResponse):
     bio: str | None = None

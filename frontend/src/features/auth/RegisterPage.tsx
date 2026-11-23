@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState, type SubmitEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 
-import { register } from '../../api/auth_frontend'
+import { register, resendEmailVerification } from '../../api/auth_frontend'
 import { ApiError } from '../../api/ApiError'
 import { AuthLayout } from './AuthLayout'
 
@@ -17,6 +17,11 @@ export function RegisterPage() {
   const [error, setError] = useState('')
   const [registrationSuccessful, setRegistrationSuccessful] =
     useState(false)
+  const [emailVerificationStatus, setEmailVerificationStatus] = useState<
+    'PENDING' | 'SUCCESS' | 'UNAVAILABLE'
+  >('UNAVAILABLE')
+  const [isResendingVerification, setIsResendingVerification] = useState(false)
+  const [verificationResendMessage, setVerificationResendMessage] = useState('')
 
   const dialogRef = useRef<HTMLDialogElement>(null)
 
@@ -63,11 +68,12 @@ export function RegisterPage() {
     setIsSubmitting(true)
 
     try {
-      await register({
+      const registration = await register({
         username,
         email: email.trim().toLowerCase(),
         password,
       })
+      setEmailVerificationStatus(registration.email_verification_status)
 
       // Clear sensitive registration state after account creation.
       setPassword('')
@@ -83,6 +89,20 @@ export function RegisterPage() {
       }
     } finally {
       setIsSubmitting(false)
+    }
+  }
+
+  async function handleResendVerification() {
+    if (isResendingVerification || !email) return
+    setIsResendingVerification(true)
+    setVerificationResendMessage('')
+    try {
+      const result = await resendEmailVerification(email.trim().toLowerCase())
+      setVerificationResendMessage(result.message)
+    } catch {
+      setVerificationResendMessage('Unable to request a verification email right now. Try again shortly.')
+    } finally {
+      setIsResendingVerification(false)
     }
   }
 
@@ -249,12 +269,37 @@ export function RegisterPage() {
             Verify your email for password recovery
           </p>
 
-          <p className="mt-2 text-sm leading-6 text-[#798398]">
-            Check your inbox and spam folder for an Amazon Web Services
-            verification email. If you receive one, click the verification
-            link to enable password recovery.
-          </p>
+          {emailVerificationStatus === 'PENDING' && (
+            <p className="mt-2 text-sm leading-6 text-[#798398]">
+              AWS accepted the verification request. Check your inbox and spam
+              folder for its verification email, then click the link to enable
+              password recovery.
+            </p>
+          )}
+          {emailVerificationStatus === 'SUCCESS' && (
+            <p className="mt-2 text-sm leading-6 text-[#798398]">
+              AWS already has this email verified, so no verification email is
+              needed. Password recovery should be available for this address.
+            </p>
+          )}
+          {emailVerificationStatus === 'UNAVAILABLE' && (
+            <p className="mt-2 text-sm leading-6 text-red-700">
+              Your account was created, but AWS did not accept the verification
+              request. Check the Auth service AWS SES profile and permissions,
+              then request another email below.
+            </p>
+          )}
         </div>
+
+        <button
+          type="button"
+          onClick={handleResendVerification}
+          disabled={isResendingVerification}
+          className="mt-3 w-full rounded-lg border border-[#cbd3e2] px-4 py-2 text-sm font-semibold text-[#5965e9] disabled:opacity-60"
+        >
+          {isResendingVerification ? 'Requesting…' : 'Resend verification email'}
+        </button>
+        {verificationResendMessage && <p role="status" className="mt-2 text-sm text-[#59647a]">{verificationResendMessage}</p>}
 
         <p className="mt-4 text-center text-sm leading-6 text-[#798398]">
           You can sign in without completing email verification.
