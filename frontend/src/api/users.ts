@@ -41,6 +41,7 @@ export interface UserSummary {
   username?: string | null
   display_name?: string | null
   status?: string
+  profile_picture_url?: string | null
 }
 
 interface UserBatchResponse {
@@ -73,6 +74,7 @@ export interface UserSearchResult {
   id: string
   username: string
   display_name: string | null
+  profile_picture_url?: string | null
 }
 
 export async function searchUsers(query: string, signal?: AbortSignal, limit = 10) {

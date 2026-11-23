@@ -132,6 +132,29 @@ def test_search_returns_username_and_display_name(
     assert result["display_name"] == display_name
 
 
+def test_search_and_batch_include_profile_picture_urls(client, db_session, monkeypatch, search_token):
+    user = create_user(db_session, username=f"{search_token}avatar")
+    user.profile_picture_key = f"profile-pictures/{user.id}/avatar.png"
+    db_session.commit()
+    monkeypatch.setattr(
+        "app.services.user_service.generate_profile_picture_url",
+        lambda key: f"https://images.example/{key}",
+    )
+    authenticate_client(client, user)
+
+    search_response = client.get(f"/api/users/search?q={search_token}")
+    assert search_response.status_code == 200
+    assert search_response.json()["users"][0]["profile_picture_url"] == (
+        f"https://images.example/{user.profile_picture_key}"
+    )
+
+    batch_response = client.post("/api/users/batch", json={"user_ids": [str(user.id)]})
+    assert batch_response.status_code == 200
+    assert batch_response.json()["users"][0]["profile_picture_url"] == (
+        f"https://images.example/{user.profile_picture_key}"
+    )
+
+
 def test_search_supports_users_without_display_name(
     client,
     db_session,

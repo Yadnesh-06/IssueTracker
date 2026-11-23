@@ -1,6 +1,7 @@
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -69,6 +70,7 @@ function renderBell() {
 
 afterEach(() => {
   cleanup()
+  vi.useRealTimers()
 })
 
 describe('NotificationBell', () => {
@@ -122,6 +124,18 @@ describe('NotificationBell', () => {
     renderBell()
 
     expect(await screen.findByText('3')).toBeInTheDocument()
+  })
+
+  it('refreshes unread notifications while the page stays open', async () => {
+    vi.useFakeTimers()
+    mockGetUnreadCount
+      .mockResolvedValueOnce({ unread_count: 0 })
+      .mockResolvedValue({ unread_count: 1 })
+    renderBell()
+    await act(async () => { await vi.advanceTimersByTimeAsync(50) })
+    expect(screen.queryByText('1')).not.toBeInTheDocument()
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000) })
+    expect(screen.getByText('1')).toBeInTheDocument()
   })
 
   it('displays notifications returned by the API', async () => {
@@ -193,12 +207,15 @@ describe('NotificationBell', () => {
   })
 
   it('marks a notification as read', async () => {
-    mockGetNotifications.mockResolvedValue([
-      sampleNotification,
-    ])
-
-    mockGetUnreadCount.mockResolvedValue({
-      unread_count: 1,
+    mockGetNotifications.mockResolvedValue([sampleNotification])
+    mockGetUnreadCount
+      .mockResolvedValueOnce({ unread_count: 1 })
+      .mockResolvedValue({ unread_count: 0 })
+    mockMarkRead.mockImplementationOnce(async () => {
+      mockGetNotifications.mockResolvedValue([{
+        ...sampleNotification,
+        read_at: '2026-11-20T11:00:00Z',
+      }])
     })
 
     renderBell()
@@ -223,11 +240,14 @@ describe('NotificationBell', () => {
     await waitFor(() => {
       expect(mockGetUnreadCount).toHaveBeenCalledTimes(2)
     })
+    expect(await screen.findByText('No notifications yet.')).toBeInTheDocument()
+    expect(screen.queryByText('DEMO-1')).not.toBeInTheDocument()
+    expect(screen.queryByText('1')).not.toBeInTheDocument()
     expect(screen.getByLabelText('Current route')).toHaveTextContent('/projects')
     expect(screen.getByRole('button', { name: 'Notifications' })).toHaveAttribute('aria-expanded', 'true')
   })
 
-  it('does not show mark as read for read notifications', async () => {
+  it('keeps already-read notifications out of the stack', async () => {
     mockGetNotifications.mockResolvedValue([
       {
         ...sampleNotification,
@@ -241,15 +261,19 @@ describe('NotificationBell', () => {
       screen.getByRole('button', { name: 'Notifications' }),
     )
 
-    expect(
-      await screen.findByText('DEMO-1'),
-    ).toBeInTheDocument()
+    expect(await screen.findByText('No notifications yet.')).toBeInTheDocument()
+    expect(screen.queryByText('DEMO-1')).not.toBeInTheDocument()
+  })
 
-    expect(
-      screen.queryByRole('button', {
-        name: 'Mark as read',
-      }),
-    ).not.toBeInTheDocument()
+  it('restores a notification if marking it as read fails', async () => {
+    mockGetNotifications.mockResolvedValue([sampleNotification])
+    mockMarkRead.mockRejectedValueOnce(new Error('API unavailable'))
+    renderBell()
+    fireEvent.click(screen.getByRole('button', { name: 'Notifications' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Mark as read' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Unable to mark notification as read.')
+    expect(screen.getByText('DEMO-1')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Mark as read' })).toBeInTheDocument()
   })
 
   it('shows an error when notifications cannot load', async () => {

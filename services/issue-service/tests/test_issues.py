@@ -348,6 +348,7 @@ def test_internal_issue_lookup_returns_activity_metadata(
         "priority": "medium",
         "assignee_id": None,
         "parent_id": str(issue.parent_id),
+        "project_member_ids": [str(issue_list_data["reporter_id"])],
     }
 
 

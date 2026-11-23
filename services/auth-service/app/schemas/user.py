@@ -97,6 +97,7 @@ class UserSearchResult(BaseModel):
     id: uuid.UUID
     username: str
     display_name: str | None
+    profile_picture_url: str | None = None
 
 
 class UserSearchResponse(BaseModel):
@@ -116,6 +117,7 @@ class UserBatchResult(BaseModel):
     id: uuid.UUID
     username: str | None = None
     display_name: str | None = None
+    profile_picture_url: str | None = None
 
 
 class UserBatchResponse(BaseModel):

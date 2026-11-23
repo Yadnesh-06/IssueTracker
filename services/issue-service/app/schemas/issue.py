@@ -168,6 +168,7 @@ class IssueInternalLookup(BaseModel):
     priority: IssuePriority
     assignee_id: UUID | None
     parent_id: UUID | None
+    project_member_ids: list[UUID] = Field(default_factory=list)
 
 
 class IssueListItem(BaseModel):

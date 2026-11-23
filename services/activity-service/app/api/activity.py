@@ -23,9 +23,10 @@ from app.services.comment_service import (
     update_comment,
 )
 from app.services.issue_client import (
+    IssueContext,
     IssueNotFoundError,
     IssueServiceUnavailableError,
-    validate_issue,
+    get_issue_context,
 )
 from app.services.participant_service import list_issue_participants
 from app.services.worklog_service import create_worklog
@@ -33,9 +34,9 @@ from app.services.worklog_service import create_worklog
 router = APIRouter(tags=["Activity"])
 
 
-def require_issue_access(issue_id: UUID, authorization: str) -> str:
+def require_issue_context(issue_id: UUID, authorization: str) -> IssueContext:
     try:
-        return validate_issue(issue_id, authorization)
+        return get_issue_context(issue_id, authorization)
     except IssueNotFoundError as exc:
         raise HTTPException(
             status_code=404,
@@ -52,6 +53,10 @@ def require_issue_access(issue_id: UUID, authorization: str) -> str:
                 "message": "Unable to validate issue",
             },
         ) from exc
+
+
+def require_issue_access(issue_id: UUID, authorization: str) -> str:
+    return require_issue_context(issue_id, authorization).key
 
 
 @router.get(
@@ -128,7 +133,7 @@ def add_issue_comment(
             },
         )
 
-    issue_key = require_issue_access(issue_id, authorization)
+    issue_context = require_issue_context(issue_id, authorization)
 
     with SessionLocal() as session:
         comment = create_comment(
@@ -138,7 +143,11 @@ def add_issue_comment(
             body=payload.body,
         )
 
-    publish_comment_added_best_effort(comment, issue_key)
+    publish_comment_added_best_effort(
+        comment,
+        issue_context.key,
+        issue_context.project_member_ids,
+    )
 
     return comment
 

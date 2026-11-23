@@ -21,6 +21,7 @@ def context(monkeypatch):
         actor_id,
         mentioned_user_ids=None,
         include_watchers=True,
+        additional_user_ids=None,
     ):
         recipients = set()
 
@@ -28,6 +29,7 @@ def context(monkeypatch):
             recipients.add(watcher_id)
 
         recipients.update(mentioned_user_ids or set())
+        recipients.update(additional_user_ids or set())
         recipients.discard(actor_id)
 
         return sorted(recipients)
@@ -47,9 +49,11 @@ def context(monkeypatch):
     }
 
 
-def make_comment_event(context, mentioned_user_ids=None):
+def make_comment_event(context, mentioned_user_ids=None, project_member_ids=None):
     if mentioned_user_ids is None:
         mentioned_user_ids = []
+    if project_member_ids is None:
+        project_member_ids = []
 
     return build_event(
         type="comment.added",
@@ -61,6 +65,7 @@ def make_comment_event(context, mentioned_user_ids=None):
             "mentioned_user_ids": [
                 str(user_id) for user_id in mentioned_user_ids
             ],
+            "project_member_ids": [str(user_id) for user_id in project_member_ids],
         },
     )
 
@@ -85,6 +90,14 @@ def test_comment_notifies_watcher(context):
     assert len(notifications) == 1
     assert notifications[0].recipient_id == context["watcher_id"]
     assert notifications[0].type == "comment"
+
+
+def test_comment_notifies_project_members(context):
+    event = make_comment_event(context, project_member_ids=[context["mentioned_id"]])
+    comment_notification_handler.handle_comment_notification_event(context["session"], event)
+    types_by_recipient = {notification.recipient_id: notification.type for notification in get_notifications(context)}
+    assert types_by_recipient[context["mentioned_id"]] == "comment"
+    assert types_by_recipient[context["watcher_id"]] == "comment"
 
 
 def test_mentioned_user_receives_mention(context):
